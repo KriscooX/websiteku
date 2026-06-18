@@ -154,6 +154,13 @@ const [settingsForm, setSettingsForm] = useState({
     return Number.isFinite(months) && months > 0 ? months : 1
   }
 
+  function getRentTotal(room, formData) {
+    const monthlyPrice = Number(room?.monthly_price || 0)
+    const months = getRentMonths(formData)
+
+    return monthlyPrice * months
+  }
+
   function handleChange(e) {
     const { name, value } = e.target
     setForm((prev) => ({ ...prev, [name]: value }))
@@ -246,9 +253,27 @@ const [settingsForm, setSettingsForm] = useState({
       if (item.room_id) historyRoomIds.add(item.room_id)
     })
 
+    const tenantIds = [
+      ...new Set((roomData || []).map((room) => room.tenant_id).filter(Boolean)),
+    ]
+
+    const tenantNoteMap = new Map()
+
+    if (tenantIds.length > 0) {
+      const { data: tenantData } = await supabase
+        .from('tenants')
+        .select('id, address, notes')
+        .in('id', tenantIds)
+
+      ;(tenantData || []).forEach((tenant) => {
+        tenantNoteMap.set(tenant.id, tenant.notes || tenant.address || '')
+      })
+    }
+
     const enrichedRooms = (roomData || []).map((room) => ({
       ...room,
       has_history: historyRoomIds.has(room.room_id),
+      tenant_note: tenantNoteMap.get(room.tenant_id) || '',
     }))
 
     setRooms(enrichedRooms)
@@ -459,12 +484,12 @@ async function handleAddTenant(e) {
     p_room_id: selectedRoom.room_id,
     p_full_name: tenantForm.fullName,
     p_phone: tenantForm.phone,
-    p_address: tenantForm.note || null,
+    p_address: null,
     p_start_date: tenantForm.startDate,
     p_rent_months: rentMonths,
     p_initial_bill_status: tenantForm.paymentStatus,
     p_payment_method: 'Tunai',
-    p_notes: null,
+    p_notes: tenantForm.note || null,
   })
 
   if (error) {
@@ -590,7 +615,6 @@ async function handleAddRoom(e) {
     room_type: roomForm.roomType,
     monthly_price: monthlyPrice,
     facilities: roomForm.facilities || null,
-    notes: roomForm.notes || null,
   })
 
   if (error) {
@@ -648,10 +672,14 @@ function openPaymentModal(room) {
     return
   }
 
+  const isRenewalPayment = room.current_bill_status === 'lunas'
+
   setSelectedPaymentRoom(room)
   setPaymentForm({
     paymentDate: new Date().toISOString().split('T')[0],
-    amount: room.current_bill_amount || room.monthly_price || '',
+    amount: isRenewalPayment
+      ? Number(room.monthly_price || 0)
+      : room.current_bill_amount || room.monthly_price || '',
     paymentMethod: 'Tunai',
     rentDuration: '1',
     customRentDuration: '',
@@ -670,10 +698,23 @@ function closePaymentModal() {
 function handlePaymentChange(e) {
   const { name, value } = e.target
 
-  setPaymentForm((prev) => ({
-    ...prev,
-    [name]: value,
-  }))
+  setPaymentForm((prev) => {
+    const nextForm = {
+      ...prev,
+      [name]: value,
+    }
+
+    // Saat Perpanjang Sewa, nominal otomatis mengikuti
+    // harga bulanan kamar x lama sewa yang dipilih.
+    if (
+      selectedPaymentRoom?.current_bill_status === 'lunas' &&
+      (name === 'rentDuration' || name === 'customRentDuration')
+    ) {
+      nextForm.amount = getRentTotal(selectedPaymentRoom, nextForm)
+    }
+
+    return nextForm
+  })
 }
 
 async function handleRecordPayment(e) {
@@ -782,9 +823,8 @@ function openEditTenantModal(room) {
   setEditTenantForm({
     fullName: room.tenant_name || '',
     phone: room.tenant_phone || '',
-    address: '',
     startDate: room.start_date || new Date().toISOString().split('T')[0],
-    notes: '',
+    notes: room.tenant_note || '',
   })
   setMessage('')
   setShowEditTenantModal(true)
@@ -821,8 +861,8 @@ async function handleUpdateTenant(e) {
     .update({
       full_name: editTenantForm.fullName,
       phone: editTenantForm.phone,
-      address: editTenantForm.address,
-      notes: editTenantForm.notes,
+      address: null,
+      notes: editTenantForm.notes || null,
     })
     .eq('id', selectedEditTenantRoom.tenant_id)
 
@@ -897,7 +937,6 @@ async function handleUpdateRoom(e) {
       room_type: editRoomForm.roomType,
       monthly_price: Number(editRoomForm.monthlyPrice),
       facilities: editRoomForm.facilities,
-      notes: editRoomForm.notes,
     })
     .eq('id', selectedEditRoom.room_id)
 
@@ -1077,19 +1116,66 @@ async function handleGenerateBills() {
   setLoading(false)
 }
 
-function exportReportCSV() {
+function formatPhoneForCSV(value) {
+  const phone = String(value || '').trim()
+
+  if (!phone) return '-'
+
+  // Dipaksa sebagai teks agar Excel/Sheets tidak mengubah nomor HP
+  // menjadi 8.12E+10 atau menghapus angka 0 di depan.
+  return `="${phone}"`
+}
+
+async function exportReportCSV() {
   if (!rooms || rooms.length === 0) {
     setMessage('Belum ada data kamar untuk diexport.')
     return
   }
 
   const today = new Date().toLocaleDateString('id-ID')
+  const roomIds = rooms.map((room) => room.room_id).filter(Boolean)
+  const tenantIds = rooms.map((room) => room.tenant_id).filter(Boolean)
+
+  const latestBillByRoom = new Map()
+  const tenantNoteById = new Map()
+
+  if (roomIds.length > 0) {
+    const { data: billData } = await supabase
+      .from('bills')
+      .select('room_id, amount, due_date, status, updated_at, created_at')
+      .in('room_id', roomIds)
+
+    ;(billData || []).forEach((bill) => {
+      if (!bill.room_id) return
+
+      const existing = latestBillByRoom.get(bill.room_id)
+      const existingTime = existing
+        ? new Date(existing.due_date || existing.updated_at || existing.created_at || 0).getTime()
+        : 0
+      const billTime = new Date(bill.due_date || bill.updated_at || bill.created_at || 0).getTime()
+
+      if (!existing || billTime >= existingTime) {
+        latestBillByRoom.set(bill.room_id, bill)
+      }
+    })
+  }
+
+  if (tenantIds.length > 0) {
+    const { data: tenantData } = await supabase
+      .from('tenants')
+      .select('id, address, notes')
+      .in('id', tenantIds)
+
+    ;(tenantData || []).forEach((tenant) => {
+      tenantNoteById.set(tenant.id, tenant.notes || tenant.address || '')
+    })
+  }
 
   const rows = [
     ['Laporan Pengelolaan Kos'],
     ['Nama Kos', kos?.name || 'Kos Ayko'],
     ['Alamat Kos', kos?.address || '-'],
-    ['No WhatsApp Pengelola', kos?.phone || '-'],
+    ['No WhatsApp Pengelola', formatPhoneForCSV(kos?.phone)],
     ['Email Admin', session?.user?.email || '-'],
     ['Tanggal Export', today],
     [],
@@ -1100,23 +1186,31 @@ function exportReportCSV() {
       'Status Kamar',
       'Nama Penghuni',
       'Nomor HP',
+      'Catatan Penghuni',
       'Status Bayar',
       'Nominal Tagihan',
-      'Jatuh Tempo',
+      'Sewa Sampai',
     ],
   ]
 
   rooms.forEach((room) => {
+    const latestBill = latestBillByRoom.get(room.room_id)
+    const tenantNote = room.tenant_note || tenantNoteById.get(room.tenant_id) || '-'
+    const billAmount = room.current_bill_amount || latestBill?.amount || 0
+    const rentEndDate = room.current_bill_due_date || latestBill?.due_date || '-'
+    const billStatus = room.current_bill_status || latestBill?.status || '-'
+
     rows.push([
       room.room_code || '-',
       room.room_type || '-',
       Number(room.monthly_price || 0).toLocaleString('id-ID'),
       room.room_status || '-',
       room.tenant_name || '-',
-      room.tenant_phone || '-',
-      room.current_bill_status || '-',
-      Number(room.current_bill_amount || 0).toLocaleString('id-ID'),
-      room.current_bill_due_date || '-',
+      formatPhoneForCSV(room.tenant_phone),
+      tenantNote || '-',
+      billStatus,
+      Number(billAmount || 0).toLocaleString('id-ID'),
+      rentEndDate,
     ])
   })
 
@@ -1547,9 +1641,12 @@ if (mode === 'reset') {
   <p><b>No HP:</b> {room.tenant_phone || '-'}</p>
   <p><b>Status Bayar:</b> {room.current_bill_status || '-'}</p>
   <p>
-    <b>{room.current_bill_status === 'lunas' ? 'Sewa Sampai' : 'Jatuh Tempo'}:</b>{' '}
+    <b>Sewa Sampai:</b>{' '}
     {formatDate(room.current_bill_due_date)}
   </p>
+  {room.tenant_note && (
+    <p><b>Catatan:</b> {room.tenant_note}</p>
+  )}
 </>
   ) : (
   <>
@@ -1587,7 +1684,7 @@ if (mode === 'reset') {
               <th>Penghuni</th>
               <th>Nominal</th>
               <th>Status</th>
-              <th>Jatuh Tempo / Sewa Sampai</th>
+              <th>Sewa Sampai</th>
               <th>Aksi</th>
             </tr>
           </thead>
@@ -1920,13 +2017,6 @@ if (mode === 'reset') {
           placeholder="Opsional, contoh: Kasur, lemari, WiFi"
         />
 
-        <label>Catatan Kamar</label>
-        <input
-          name="notes"
-          value={roomForm.notes}
-          onChange={handleRoomFormChange}
-          placeholder="Opsional"
-        />
 
         <div className="modal-actions">
           <button type="button" className="cancel-btn" onClick={closeAddRoomModal}>
@@ -2021,6 +2111,11 @@ if (mode === 'reset') {
             />
           </>
         )}
+
+        <p className="modal-helper">
+          Total sewa: Rp {Number(getRentTotal(selectedRoom, tenantForm)).toLocaleString('id-ID')}
+          {' '}({getRentMonths(tenantForm)} bulan × Rp {Number(selectedRoom?.monthly_price || 0).toLocaleString('id-ID')})
+        </p>
 
         <label>Status Pembayaran</label>
         <select
@@ -2131,7 +2226,14 @@ if (mode === 'reset') {
           </>
         )}
 
-        <label>Catatan Pembayaran</label>
+                {selectedPaymentRoom.current_bill_status === 'lunas' && (
+          <p className="modal-helper">
+            Total perpanjangan: Rp {Number(getRentTotal(selectedPaymentRoom, paymentForm)).toLocaleString('id-ID')}
+            {' '}({getRentMonths(paymentForm)} bulan × Rp {Number(selectedPaymentRoom?.monthly_price || 0).toLocaleString('id-ID')})
+          </p>
+        )}
+
+<label>Catatan Pembayaran</label>
         <input
           name="notes"
           value={paymentForm.notes}
@@ -2236,13 +2338,6 @@ if (mode === 'reset') {
           placeholder="08xxxxxxxxxx"
         />
 
-        <label>Alamat</label>
-        <input
-          name="address"
-          value={editTenantForm.address}
-          onChange={handleEditTenantChange}
-          placeholder="Alamat penghuni"
-        />
 
         <label>Tanggal Masuk</label>
         <input
@@ -2253,12 +2348,12 @@ if (mode === 'reset') {
           required
         />
 
-        <label>Catatan</label>
+        <label>Catatan Penghuni</label>
         <input
           name="notes"
           value={editTenantForm.notes}
           onChange={handleEditTenantChange}
-          placeholder="Opsional"
+          placeholder="Opsional, contoh: mahasiswa, kerja shift, asal daerah"
         />
 
         <div className="modal-actions">
@@ -2332,13 +2427,6 @@ if (mode === 'reset') {
           placeholder="Contoh: Kasur, lemari, WiFi"
         />
 
-        <label>Catatan Kamar</label>
-        <input
-          name="notes"
-          value={editRoomForm.notes}
-          onChange={handleEditRoomChange}
-          placeholder="Opsional"
-        />
 
         <div className="modal-actions">
           <button type="button" className="cancel-btn" onClick={closeEditRoomModal}>
