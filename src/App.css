@@ -1119,3 +1119,57 @@ select:focus {
   z-index: 2;
   background: #fdf0f6;
 }
+
+.report-summary {
+  display: none;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 18px 0 20px;
+}
+
+.report-summary div {
+  padding: 14px;
+  border-radius: 14px;
+  background: #fff7fb;
+  border: 1px solid #eedbe6;
+}
+
+.report-summary span {
+  display: block;
+  margin-bottom: 6px;
+  color: #8c7b88;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.report-summary strong {
+  color: #5b3a53;
+  font-size: 24px;
+}
+
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 12mm;
+  }
+
+  .report-summary {
+    display: none !important;
+  }
+
+  .report-table-wrap {
+    overflow: visible !important;
+  }
+
+  .report-table-wrap table {
+    width: 100% !important;
+    table-layout: auto !important;
+  }
+
+  .report-table-wrap th,
+  .report-table-wrap td {
+    padding: 7px !important;
+    font-size: 10.5px !important;
+    vertical-align: top !important;
+  }
+}

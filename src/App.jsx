@@ -235,7 +235,7 @@ const [settingsForm, setSettingsForm] = useState({
 
     const { data: billHistory } = await supabase
       .from('bills')
-      .select('room_id')
+      .select('room_id, occupancy_id, amount, due_date, status, updated_at, created_at')
 
     const { data: paymentHistoryRooms } = await supabase
       .from('payments')
@@ -251,6 +251,34 @@ const [settingsForm, setSettingsForm] = useState({
 
     ;(paymentHistoryRooms || []).forEach((item) => {
       if (item.room_id) historyRoomIds.add(item.room_id)
+    })
+
+    const latestBillByRoom = new Map()
+    const latestBillByOccupancy = new Map()
+
+    ;(billHistory || []).forEach((bill) => {
+      if (!bill.room_id) return
+
+      const billTime = new Date(bill.due_date || bill.updated_at || bill.created_at || 0).getTime()
+      const existingRoomBill = latestBillByRoom.get(bill.room_id)
+      const existingRoomTime = existingRoomBill
+        ? new Date(existingRoomBill.due_date || existingRoomBill.updated_at || existingRoomBill.created_at || 0).getTime()
+        : 0
+
+      if (!existingRoomBill || billTime >= existingRoomTime) {
+        latestBillByRoom.set(bill.room_id, bill)
+      }
+
+      if (bill.occupancy_id) {
+        const existingOccupancyBill = latestBillByOccupancy.get(bill.occupancy_id)
+        const existingOccupancyTime = existingOccupancyBill
+          ? new Date(existingOccupancyBill.due_date || existingOccupancyBill.updated_at || existingOccupancyBill.created_at || 0).getTime()
+          : 0
+
+        if (!existingOccupancyBill || billTime >= existingOccupancyTime) {
+          latestBillByOccupancy.set(bill.occupancy_id, bill)
+        }
+      }
     })
 
     const tenantIds = [
@@ -270,11 +298,18 @@ const [settingsForm, setSettingsForm] = useState({
       })
     }
 
-    const enrichedRooms = (roomData || []).map((room) => ({
-      ...room,
-      has_history: historyRoomIds.has(room.room_id),
-      tenant_note: tenantNoteMap.get(room.tenant_id) || '',
-    }))
+    const enrichedRooms = (roomData || []).map((room) => {
+      const latestBill = latestBillByOccupancy.get(room.occupancy_id) || latestBillByRoom.get(room.room_id)
+
+      return {
+        ...room,
+        current_bill_amount: room.current_bill_amount || latestBill?.amount || 0,
+        current_bill_due_date: room.current_bill_due_date || latestBill?.due_date || null,
+        current_bill_status: room.current_bill_status || latestBill?.status || null,
+        has_history: historyRoomIds.has(room.room_id),
+        tenant_note: tenantNoteMap.get(room.tenant_id) || '',
+      }
+    })
 
     setRooms(enrichedRooms)
   }
@@ -1126,6 +1161,22 @@ function formatPhoneForCSV(value) {
   return `="${phone}"`
 }
 
+function formatCurrencyForCSV(value) {
+  const amount = Number(value || 0)
+
+  if (!amount) return '-'
+
+  // Dipaksa sebagai teks agar Excel tidak menampilkan ######
+  // ketika kolom nominal terlalu sempit.
+  return `="Rp ${amount.toLocaleString('id-ID')}"`
+}
+
+function formatDateForCSV(value) {
+  if (!value) return '-'
+
+  return `="${formatDate(value)}"`
+}
+
 async function exportReportCSV() {
   if (!rooms || rooms.length === 0) {
     setMessage('Belum ada data kamar untuk diexport.')
@@ -1137,12 +1188,13 @@ async function exportReportCSV() {
   const tenantIds = rooms.map((room) => room.tenant_id).filter(Boolean)
 
   const latestBillByRoom = new Map()
+  const latestBillByOccupancy = new Map()
   const tenantNoteById = new Map()
 
   if (roomIds.length > 0) {
     const { data: billData } = await supabase
       .from('bills')
-      .select('room_id, amount, due_date, status, updated_at, created_at')
+      .select('room_id, occupancy_id, amount, due_date, status, updated_at, created_at')
       .in('room_id', roomIds)
 
     ;(billData || []).forEach((bill) => {
@@ -1156,6 +1208,17 @@ async function exportReportCSV() {
 
       if (!existing || billTime >= existingTime) {
         latestBillByRoom.set(bill.room_id, bill)
+      }
+
+      if (bill.occupancy_id) {
+        const existingOccupancyBill = latestBillByOccupancy.get(bill.occupancy_id)
+        const existingOccupancyTime = existingOccupancyBill
+          ? new Date(existingOccupancyBill.due_date || existingOccupancyBill.updated_at || existingOccupancyBill.created_at || 0).getTime()
+          : 0
+
+        if (!existingOccupancyBill || billTime >= existingOccupancyTime) {
+          latestBillByOccupancy.set(bill.occupancy_id, bill)
+        }
       }
     })
   }
@@ -1194,7 +1257,7 @@ async function exportReportCSV() {
   ]
 
   rooms.forEach((room) => {
-    const latestBill = latestBillByRoom.get(room.room_id)
+    const latestBill = latestBillByOccupancy.get(room.occupancy_id) || latestBillByRoom.get(room.room_id)
     const tenantNote = room.tenant_note || tenantNoteById.get(room.tenant_id) || '-'
     const billAmount = room.current_bill_amount || latestBill?.amount || 0
     const rentEndDate = room.current_bill_due_date || latestBill?.due_date || '-'
@@ -1203,14 +1266,14 @@ async function exportReportCSV() {
     rows.push([
       room.room_code || '-',
       room.room_type || '-',
-      Number(room.monthly_price || 0).toLocaleString('id-ID'),
+      formatCurrencyForCSV(room.monthly_price),
       room.room_status || '-',
       room.tenant_name || '-',
       formatPhoneForCSV(room.tenant_phone),
       tenantNote || '-',
       billStatus,
-      Number(billAmount || 0).toLocaleString('id-ID'),
-      rentEndDate,
+      formatCurrencyForCSV(billAmount),
+      formatDateForCSV(rentEndDate),
     ])
   })
 
@@ -1813,14 +1876,36 @@ if (mode === 'reset') {
               <p>Tanggal laporan: {new Date().toLocaleDateString('id-ID')}</p>
             </div>
 
-              <div className="table-wrap">
+            <div className="report-summary">
+              <div>
+                <span>Total Kamar</span>
+                <strong>{totalRooms}</strong>
+              </div>
+              <div>
+                <span>Terisi</span>
+                <strong>{occupiedRooms}</strong>
+              </div>
+              <div>
+                <span>Kosong</span>
+                <strong>{emptyRooms}</strong>
+              </div>
+              <div>
+                <span>Belum Bayar</span>
+                <strong>{unpaidRooms}</strong>
+              </div>
+            </div>
+
+              <div className="table-wrap report-table-wrap">
                 <table>
                   <thead>
                     <tr>
                       <th>Kamar</th>
                       <th>Tipe</th>
                       <th>Penghuni</th>
-                      <th>Harga</th>
+                      <th>No HP</th>
+                      <th>Harga Bulanan</th>
+                      <th>Nominal Tagihan</th>
+                      <th>Sewa Sampai</th>
                       <th>Status Kamar</th>
                       <th>Status Bayar</th>
                     </tr>
@@ -1831,7 +1916,10 @@ if (mode === 'reset') {
                         <td>{room.room_code}</td>
                         <td>{room.room_type}</td>
                         <td>{room.tenant_name || '-'}</td>
-                        <td>Rp {Number(room.monthly_price).toLocaleString('id-ID')}</td>
+                        <td>{room.tenant_phone || '-'}</td>
+                        <td>Rp {Number(room.monthly_price || 0).toLocaleString('id-ID')}</td>
+                        <td>Rp {Number(room.current_bill_amount || 0).toLocaleString('id-ID')}</td>
+                        <td>{formatDate(room.current_bill_due_date)}</td>
                         <td>{room.room_status}</td>
                         <td>{room.current_bill_status || '-'}</td>
                       </tr>
