@@ -1815,8 +1815,8 @@ if (mode === 'reset') {
 
       <div className="form">
         <p className="warning-text">
-          Kamar hanya bisa dihapus jika masih kosong dan belum pernah memiliki riwayat penghuni, tagihan, atau pembayaran.
-          Jika kamar sudah pernah dipakai, sistem akan menolak penghapusan agar riwayat tetap aman.
+          Kamar ini belum pernah dipakai. Jika dihapus, kamar akan hilang dari daftar kamar.
+          Pastikan kamar ini memang salah dibuat atau tidak diperlukan lagi.
         </p>
 
         <div className="modal-actions">
