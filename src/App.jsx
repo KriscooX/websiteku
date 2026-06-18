@@ -1,0 +1,2069 @@
+import { useEffect, useState } from 'react'
+import { supabase } from './lib/supabase'
+import './App.css'
+
+function App() {
+  const [session, setSession] = useState(null)
+  const [mode, setMode] = useState('login')
+  const [loading, setLoading] = useState(false)
+  const [message, setMessage] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [kos, setKos] = useState(null)
+  const [rooms, setRooms] = useState([])
+  const [activePage, setActivePage] = useState('beranda')
+  const [paymentHistory, setPaymentHistory] = useState([])
+  const [showTenantModal, setShowTenantModal] = useState(false)
+const [selectedRoom, setSelectedRoom] = useState(null)
+const [tenantForm, setTenantForm] = useState({
+  fullName: '',
+  phone: '',
+  address: '',
+  startDate: new Date().toISOString().split('T')[0],
+  paymentStatus: 'belum',
+})
+const [showPaymentModal, setShowPaymentModal] = useState(false)
+const [selectedPaymentRoom, setSelectedPaymentRoom] = useState(null)
+const [paymentForm, setPaymentForm] = useState({
+  paymentDate: new Date().toISOString().split('T')[0],
+  amount: '',
+  paymentMethod: 'Tunai',
+  notes: '',
+})
+const [showCheckoutModal, setShowCheckoutModal] = useState(false)
+const [selectedCheckoutRoom, setSelectedCheckoutRoom] = useState(null)
+const [checkoutForm, setCheckoutForm] = useState({
+  endDate: new Date().toISOString().split('T')[0],
+})
+const [showEditTenantModal, setShowEditTenantModal] = useState(false)
+const [selectedEditTenantRoom, setSelectedEditTenantRoom] = useState(null)
+const [editTenantForm, setEditTenantForm] = useState({
+  fullName: '',
+  phone: '',
+  address: '',
+  startDate: '',
+  notes: '',
+})
+const [showEditRoomModal, setShowEditRoomModal] = useState(false)
+const [selectedEditRoom, setSelectedEditRoom] = useState(null)
+const [editRoomForm, setEditRoomForm] = useState({
+  roomCode: '',
+  roomType: 'kecil',
+  monthlyPrice: '',
+  facilities: '',
+  notes: '',
+})
+const [showMoveRoomModal, setShowMoveRoomModal] = useState(false)
+const [selectedMoveRoom, setSelectedMoveRoom] = useState(null)
+const [moveRoomForm, setMoveRoomForm] = useState({
+  targetRoomId: '',
+})
+const [settingsForm, setSettingsForm] = useState({
+  name: 'Kos Ayko',
+  address: '',
+  phone: '',
+  largeRoomPrice: 1000000,
+  smallRoomPrice: 950000,
+})
+
+  const [form, setForm] = useState({
+    fullName: '',
+    phone: '',
+    email: '',
+    password: '',
+    kosName: 'Kos Ayko',
+    address: 'Jl. Ampel Gading Raya',
+    kosPhone: '08126969696',
+    largePrice: 1000000,
+    smallPrice: 950000,
+  })
+  const [roomFilter, setRoomFilter] = useState('semua')
+
+  useEffect(() => {
+  const hash = window.location.hash
+
+  if (hash.includes('error_code=otp_expired')) {
+    setMode('forgot')
+    setMessage('Link reset password sudah kedaluwarsa. Silakan minta link baru.')
+    window.history.replaceState(null, '', '/')
+  }
+
+  if (hash.includes('type=recovery')) {
+    setMode('reset')
+  }
+
+  supabase.auth.getSession().then(({ data }) => {
+    setSession(data.session)
+
+    if (data.session && mode !== 'reset') {
+      loadKosData()
+    }
+  })
+
+  const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+    setSession(session)
+
+    if (event === 'PASSWORD_RECOVERY') {
+      setMode('reset')
+      setMessage('')
+      return
+    }
+
+    if (session && mode !== 'reset') {
+      setMessage('')
+      loadKosData()
+    }
+  })
+
+  return () => {
+    listener.subscription.unsubscribe()
+  }
+}, [])
+
+  function handleChange(e) {
+    const { name, value } = e.target
+    setForm((prev) => ({ ...prev, [name]: value }))
+  }
+
+  async function loadKosData() {
+  setLoading(true)
+
+  let { data: kosData, error: kosError } = await supabase
+    .from('kos')
+    .select('*')
+    .maybeSingle()
+
+  if (kosError) {
+    setMessage(kosError.message)
+    setLoading(false)
+    return
+  }
+
+  if (!kosData) {
+    const { error: createError } = await supabase.rpc('create_initial_kos', {
+      p_name: 'Kos Ayko',
+      p_address: 'Jl. Ampel Gading Raya',
+      p_phone: '0812696969',
+      p_large_room_price: 1000000,
+      p_small_room_price: 950000,
+    })
+
+    if (createError) {
+      setMessage(createError.message)
+      setLoading(false)
+      return
+    }
+
+    const { data: newKosData, error: newKosError } = await supabase
+      .from('kos')
+      .select('*')
+      .maybeSingle()
+
+    if (newKosError) {
+      setMessage(newKosError.message)
+      setLoading(false)
+      return
+    }
+
+    kosData = newKosData
+  }
+
+  setKos(kosData)
+
+  setSettingsForm({
+  name: kosData.name || 'Kos Ayko',
+  address: kosData.address || '',
+  phone: kosData.phone || '',
+  largeRoomPrice: kosData.large_room_price || 1000000,
+  smallRoomPrice: kosData.small_room_price || 750000,
+})
+
+  const { data: roomData, error: roomError } = await supabase
+    .from('v_rooms_overview')
+    .select('*')
+    .order('room_code')
+
+  if (roomError) {
+    setMessage(roomError.message)
+  } else {
+    setRooms(roomData || [])
+  }
+
+  await loadPaymentHistory()
+
+  setLoading(false)
+}
+
+async function loadPaymentHistory() {
+  const { data, error } = await supabase
+    .from('payments')
+    .select(`
+      id,
+      payment_date,
+      amount,
+      payment_method,
+      notes,
+      created_at,
+      bills (
+        bill_month,
+        rooms (
+          room_code
+        ),
+        tenants (
+          full_name
+        )
+      )
+    `)
+    .order('payment_date', { ascending: false })
+
+  if (error) {
+    console.error(error.message)
+    setPaymentHistory([])
+  } else {
+    setPaymentHistory(data || [])
+  }
+}
+
+  async function handleRegister(e) {
+    e.preventDefault()
+    setLoading(true)
+    setMessage('')
+
+    const { error } = await supabase.auth.signUp({
+      email: form.email,
+      password: form.password,
+      options: {
+        data: {
+          full_name: form.fullName,
+          phone: form.phone,
+        },
+      },
+    })
+
+    if (error) {
+      setMessage(error.message)
+    } else {
+      setMessage('Akun berhasil dibuat. Silakan login.')
+      setMode('login')
+    }
+
+    setLoading(false)
+  }
+
+  async function handleLogin(e) {
+    e.preventDefault()
+    setLoading(true)
+    setMessage('')
+
+    const { error } = await supabase.auth.signInWithPassword({
+      email: form.email,
+      password: form.password,
+    })
+
+    if (error) {
+      setMessage(error.message)
+    } else {
+      setMessage('')
+      await loadKosData()
+    }
+
+    setLoading(false)
+  }
+
+  async function handleForgotPassword(e) {
+  e.preventDefault()
+  setLoading(true)
+  setMessage('')
+
+  const { error } = await supabase.auth.resetPasswordForEmail(form.email, {
+    redirectTo: 'http://localhost:5173',
+  })
+
+  if (error) {
+    setMessage(error.message)
+  } else {
+    setMessage('Link reset password sudah dikirim ke email kamu.')
+  }
+
+  setLoading(false)
+}
+
+async function handleUpdatePassword(e) {
+  e.preventDefault()
+  setLoading(true)
+  setMessage('')
+
+  if (newPassword.length < 6) {
+    setMessage('Password minimal 6 karakter.')
+    setLoading(false)
+    return
+  }
+
+  const { error } = await supabase.auth.updateUser({
+    password: newPassword,
+  })
+
+  if (error) {
+    setMessage(error.message)
+  } else {
+    setMessage('Password berhasil diubah. Silakan login ulang.')
+    setNewPassword('')
+    setMode('login')
+    await supabase.auth.signOut()
+    setSession(null)
+    window.history.replaceState(null, '', '/')
+  }
+
+  setLoading(false)
+}
+
+  async function handleCreateKos(e) {
+    e.preventDefault()
+    setLoading(true)
+    setMessage('')
+
+    const { error } = await supabase.rpc('create_initial_kos', {
+      p_name: form.kosName,
+      p_address: form.address,
+      p_phone: form.kosPhone,
+      p_large_room_price: Number(form.largePrice),
+      p_small_room_price: Number(form.smallPrice),
+    })
+
+    if (error) {
+      setMessage(error.message)
+    } else {
+      setMessage('Data kos dan 6 kamar berhasil dibuat.')
+      await loadKosData()
+    }
+
+    setLoading(false)
+  }
+
+  async function handleLogout() {
+    await supabase.auth.signOut()
+    setSession(null)
+    setKos(null)
+    setRooms([])
+    setMessage('')
+  }
+
+  function openTenantModal(room) {
+  setSelectedRoom(room)
+  setTenantForm({
+    fullName: '',
+    phone: '',
+    address: '',
+    startDate: new Date().toISOString().split('T')[0],
+    paymentStatus: 'belum',
+  })
+  setMessage('')
+  setShowTenantModal(true)
+}
+
+function closeTenantModal() {
+  setShowTenantModal(false)
+  setSelectedRoom(null)
+  setMessage('')
+}
+
+function handleTenantChange(e) {
+  const { name, value } = e.target
+  setTenantForm((prev) => ({
+    ...prev,
+    [name]: value,
+  }))
+}
+
+async function handleAddTenant(e) {
+  e.preventDefault()
+  setLoading(true)
+  setMessage('')
+
+  if (!selectedRoom) {
+    setMessage('Kamar belum dipilih.')
+    setLoading(false)
+    return
+  }
+
+  const { error } = await supabase.rpc('add_tenant_to_room', {
+    p_room_id: selectedRoom.room_id,
+    p_full_name: tenantForm.fullName,
+    p_phone: tenantForm.phone,
+    p_address: tenantForm.address,
+    p_start_date: tenantForm.startDate,
+    p_initial_bill_status: tenantForm.paymentStatus,
+    p_payment_method: 'Tunai',
+    p_notes: null,
+  })
+
+  if (error) {
+    setMessage(error.message)
+  } else {
+    setMessage('Penghuni berhasil ditambahkan.')
+    setShowTenantModal(false)
+    setSelectedRoom(null)
+    await loadKosData()
+  }
+
+  setLoading(false)
+}
+
+function handleQuickAddTenant() {
+  const emptyRoom = rooms.find((room) => room.room_status === 'kosong')
+
+  if (!emptyRoom) {
+    setMessage('Tidak ada kamar kosong yang bisa diisi.')
+    return
+  }
+
+  openTenantModal(emptyRoom)
+}
+
+function openPaymentModal(room) {
+  if (!room.current_bill_id) {
+    setMessage('Tagihan bulan ini belum tersedia untuk kamar ini.')
+    return
+  }
+
+  setSelectedPaymentRoom(room)
+  setPaymentForm({
+    paymentDate: new Date().toISOString().split('T')[0],
+    amount: room.current_bill_amount || room.monthly_price || '',
+    paymentMethod: 'Tunai',
+    notes: '',
+  })
+  setMessage('')
+  setShowPaymentModal(true)
+}
+
+function closePaymentModal() {
+  setShowPaymentModal(false)
+  setSelectedPaymentRoom(null)
+  setMessage('')
+}
+
+function handlePaymentChange(e) {
+  const { name, value } = e.target
+
+  setPaymentForm((prev) => ({
+    ...prev,
+    [name]: value,
+  }))
+}
+
+async function handleRecordPayment(e) {
+  e.preventDefault()
+  setLoading(true)
+  setMessage('')
+
+  if (!selectedPaymentRoom?.current_bill_id) {
+    setMessage('Tagihan tidak ditemukan.')
+    setLoading(false)
+    return
+  }
+
+  const { error } = await supabase.rpc('record_payment', {
+    p_bill_id: selectedPaymentRoom.current_bill_id,
+    p_payment_date: paymentForm.paymentDate,
+    p_amount: Number(paymentForm.amount),
+    p_payment_method: paymentForm.paymentMethod,
+    p_notes: paymentForm.notes || null,
+  })
+
+  if (error) {
+    setMessage(error.message)
+  } else {
+    setMessage('Pembayaran berhasil dicatat.')
+    setShowPaymentModal(false)
+    setSelectedPaymentRoom(null)
+    await loadKosData()
+  }
+
+  setLoading(false)
+}
+
+function openCheckoutModal(room) {
+  if (!room.occupancy_id) {
+    setMessage('Data penghuni tidak ditemukan.')
+    return
+  }
+
+  setSelectedCheckoutRoom(room)
+  setCheckoutForm({
+    endDate: new Date().toISOString().split('T')[0],
+  })
+  setMessage('')
+  setShowCheckoutModal(true)
+}
+
+function closeCheckoutModal() {
+  setShowCheckoutModal(false)
+  setSelectedCheckoutRoom(null)
+  setMessage('')
+}
+
+function handleCheckoutChange(e) {
+  const { name, value } = e.target
+
+  setCheckoutForm((prev) => ({
+    ...prev,
+    [name]: value,
+  }))
+}
+
+async function handleCheckoutTenant(e) {
+  e.preventDefault()
+  setLoading(true)
+  setMessage('')
+
+  if (!selectedCheckoutRoom?.occupancy_id) {
+    setMessage('Data hunian tidak ditemukan.')
+    setLoading(false)
+    return
+  }
+
+  const { error } = await supabase.rpc('checkout_tenant', {
+    p_occupancy_id: selectedCheckoutRoom.occupancy_id,
+    p_end_date: checkoutForm.endDate,
+  })
+
+  if (error) {
+    setMessage(error.message)
+  } else {
+    setMessage('Kamar berhasil dikosongkan.')
+    setShowCheckoutModal(false)
+    setSelectedCheckoutRoom(null)
+    await loadKosData()
+  }
+
+  setLoading(false)
+}
+
+function openEditTenantModal(room) {
+  if (!room.tenant_id || !room.occupancy_id) {
+    setMessage('Data penghuni tidak ditemukan.')
+    return
+  }
+
+  setSelectedEditTenantRoom(room)
+  setEditTenantForm({
+    fullName: room.tenant_name || '',
+    phone: room.tenant_phone || '',
+    address: '',
+    startDate: room.start_date || new Date().toISOString().split('T')[0],
+    notes: '',
+  })
+  setMessage('')
+  setShowEditTenantModal(true)
+}
+
+function closeEditTenantModal() {
+  setShowEditTenantModal(false)
+  setSelectedEditTenantRoom(null)
+  setMessage('')
+}
+
+function handleEditTenantChange(e) {
+  const { name, value } = e.target
+
+  setEditTenantForm((prev) => ({
+    ...prev,
+    [name]: value,
+  }))
+}
+
+async function handleUpdateTenant(e) {
+  e.preventDefault()
+  setLoading(true)
+  setMessage('')
+
+  if (!selectedEditTenantRoom?.tenant_id) {
+    setMessage('Data penghuni tidak ditemukan.')
+    setLoading(false)
+    return
+  }
+
+  const { error: tenantError } = await supabase
+    .from('tenants')
+    .update({
+      full_name: editTenantForm.fullName,
+      phone: editTenantForm.phone,
+      address: editTenantForm.address,
+      notes: editTenantForm.notes,
+    })
+    .eq('id', selectedEditTenantRoom.tenant_id)
+
+  if (tenantError) {
+    setMessage(tenantError.message)
+    setLoading(false)
+    return
+  }
+
+  const { error: occupancyError } = await supabase
+    .from('occupancies')
+    .update({
+      start_date: editTenantForm.startDate,
+    })
+    .eq('id', selectedEditTenantRoom.occupancy_id)
+
+  if (occupancyError) {
+    setMessage(occupancyError.message)
+  } else {
+    setMessage('Data penghuni berhasil diperbarui.')
+    setShowEditTenantModal(false)
+    setSelectedEditTenantRoom(null)
+    await loadKosData()
+  }
+
+  setLoading(false)
+}
+
+function openEditRoomModal(room) {
+  setSelectedEditRoom(room)
+  setEditRoomForm({
+    roomCode: room.room_code || '',
+    roomType: room.room_type || 'kecil',
+    monthlyPrice: room.monthly_price || '',
+    facilities: room.facilities || '',
+    notes: room.notes || '',
+  })
+  setMessage('')
+  setShowEditRoomModal(true)
+}
+
+function closeEditRoomModal() {
+  setShowEditRoomModal(false)
+  setSelectedEditRoom(null)
+  setMessage('')
+}
+
+function handleEditRoomChange(e) {
+  const { name, value } = e.target
+
+  setEditRoomForm((prev) => ({
+    ...prev,
+    [name]: value,
+  }))
+}
+
+async function handleUpdateRoom(e) {
+  e.preventDefault()
+  setLoading(true)
+  setMessage('')
+
+  if (!selectedEditRoom?.room_id) {
+    setMessage('Data kamar tidak ditemukan.')
+    setLoading(false)
+    return
+  }
+
+  const { error: roomError } = await supabase
+    .from('rooms')
+    .update({
+      room_code: editRoomForm.roomCode,
+      room_type: editRoomForm.roomType,
+      monthly_price: Number(editRoomForm.monthlyPrice),
+      facilities: editRoomForm.facilities,
+      notes: editRoomForm.notes,
+    })
+    .eq('id', selectedEditRoom.room_id)
+
+  if (roomError) {
+    setMessage(roomError.message)
+    setLoading(false)
+    return
+  }
+
+  if (
+    selectedEditRoom.current_bill_id &&
+    selectedEditRoom.current_bill_status === 'belum'
+  ) {
+    await supabase
+      .from('bills')
+      .update({
+        amount: Number(editRoomForm.monthlyPrice),
+      })
+      .eq('id', selectedEditRoom.current_bill_id)
+  }
+
+  setMessage('Data kamar berhasil diperbarui.')
+  setShowEditRoomModal(false)
+  setSelectedEditRoom(null)
+  await loadKosData()
+  setLoading(false)
+}
+
+function openMoveRoomModal(room) {
+  if (!room.occupancy_id) {
+    setMessage('Data hunian tidak ditemukan.')
+    return
+  }
+
+  const emptyRooms = rooms.filter((item) => item.room_status === 'kosong')
+
+  if (emptyRooms.length === 0) {
+    setMessage('Tidak ada kamar kosong untuk pindah kamar.')
+    return
+  }
+
+  setSelectedMoveRoom(room)
+  setMoveRoomForm({
+    targetRoomId: emptyRooms[0].room_id,
+  })
+  setMessage('')
+  setShowMoveRoomModal(true)
+}
+
+function closeMoveRoomModal() {
+  setShowMoveRoomModal(false)
+  setSelectedMoveRoom(null)
+  setMessage('')
+}
+
+function handleMoveRoomChange(e) {
+  const { name, value } = e.target
+
+  setMoveRoomForm((prev) => ({
+    ...prev,
+    [name]: value,
+  }))
+}
+
+function handleSettingsChange(e) {
+  const { name, value } = e.target
+
+  setSettingsForm((prev) => ({
+    ...prev,
+    [name]: value,
+  }))
+}
+
+async function handleUpdateSettings(e) {
+  e.preventDefault()
+  setLoading(true)
+  setMessage('')
+
+  if (!kos?.id) {
+    setMessage('Data kos tidak ditemukan.')
+    setLoading(false)
+    return
+  }
+
+  const { error } = await supabase
+    .from('kos')
+    .update({
+      name: settingsForm.name,
+      address: settingsForm.address,
+      phone: settingsForm.phone,
+      large_room_price: Number(settingsForm.largeRoomPrice),
+      small_room_price: Number(settingsForm.smallRoomPrice),
+    })
+    .eq('id', kos.id)
+
+  if (error) {
+    setMessage(error.message)
+  } else {
+    setMessage('Pengaturan Kos Ayko berhasil diperbarui.')
+    await loadKosData()
+  }
+
+  setLoading(false)
+}
+
+async function handleMoveRoom(e) {
+  e.preventDefault()
+  setLoading(true)
+  setMessage('')
+
+  if (!selectedMoveRoom?.occupancy_id) {
+    setMessage('Data hunian tidak ditemukan.')
+    setLoading(false)
+    return
+  }
+
+  if (!moveRoomForm.targetRoomId) {
+    setMessage('Pilih kamar tujuan terlebih dahulu.')
+    setLoading(false)
+    return
+  }
+
+  const targetRoom = rooms.find((room) => room.room_id === moveRoomForm.targetRoomId)
+
+  if (!targetRoom || targetRoom.room_status !== 'kosong') {
+    setMessage('Kamar tujuan tidak tersedia.')
+    setLoading(false)
+    return
+  }
+
+  const { error: occupancyError } = await supabase
+    .from('occupancies')
+    .update({
+      room_id: moveRoomForm.targetRoomId,
+    })
+    .eq('id', selectedMoveRoom.occupancy_id)
+
+  if (occupancyError) {
+    setMessage(occupancyError.message)
+    setLoading(false)
+    return
+  }
+
+  if (
+    selectedMoveRoom.current_bill_id &&
+    selectedMoveRoom.current_bill_status !== 'lunas'
+  ) {
+    await supabase
+      .from('bills')
+      .update({
+        room_id: moveRoomForm.targetRoomId,
+        amount: Number(targetRoom.monthly_price),
+      })
+      .eq('id', selectedMoveRoom.current_bill_id)
+  }
+
+  setMessage('Penghuni berhasil dipindahkan ke kamar baru.')
+  setShowMoveRoomModal(false)
+  setSelectedMoveRoom(null)
+  await loadKosData()
+  setLoading(false)
+}
+
+async function handleGenerateBills() {
+  setLoading(true)
+  setMessage('')
+
+  const { error } = await supabase.rpc('generate_monthly_bills')
+
+  if (error) {
+    setMessage(error.message)
+  } else {
+    setMessage('Tagihan bulan ini berhasil dibuat atau sudah tersedia.')
+    await loadKosData()
+  }
+
+  setLoading(false)
+}
+
+function exportReportCSV() {
+  if (!rooms || rooms.length === 0) {
+    setMessage('Belum ada data kamar untuk diexport.')
+    return
+  }
+
+  const today = new Date().toLocaleDateString('id-ID')
+
+  const rows = [
+    ['Laporan Pengelolaan Kos'],
+    ['Nama Kos', kos?.name || 'Kos Ayko'],
+    ['Email Admin', session?.user?.email || '-'],
+    ['Tanggal Export', today],
+    [],
+    [
+      'Kamar',
+      'Tipe Kamar',
+      'Harga Bulanan',
+      'Status Kamar',
+      'Nama Penghuni',
+      'Nomor HP',
+      'Status Bayar',
+      'Nominal Tagihan',
+      'Jatuh Tempo',
+    ],
+  ]
+
+  rooms.forEach((room) => {
+    rows.push([
+      room.room_code || '-',
+      room.room_type || '-',
+      Number(room.monthly_price || 0).toLocaleString('id-ID'),
+      room.room_status || '-',
+      room.tenant_name || '-',
+      room.tenant_phone || '-',
+      room.current_bill_status || '-',
+      Number(room.current_bill_amount || 0).toLocaleString('id-ID'),
+      room.current_bill_due_date || '-',
+    ])
+  })
+
+  const csvContent = rows
+    .map((row) =>
+      row
+        .map((value) => `"${String(value ?? '').replace(/"/g, '""')}"`)
+        .join(';')
+    )
+    .join('\n')
+
+  const blob = new Blob(['\uFEFF' + csvContent], {
+    type: 'text/csv;charset=utf-8;',
+  })
+
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+
+  link.href = url
+  link.download = `laporan-${kos?.name || 'kos-ayko'}-${new Date()
+    .toISOString()
+    .split('T')[0]}.csv`
+
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+
+  setMessage('Laporan berhasil diexport.')
+}
+
+function printReport() {
+  setMessage('')
+  window.print()
+}
+
+  const totalRooms = rooms.length
+  const occupiedRooms = rooms.filter((room) => room.room_status === 'terisi').length
+  const emptyRooms = rooms.filter((room) => room.room_status === 'kosong').length
+  const unpaidRooms = rooms.filter((room) => room.current_bill_status === 'belum').length
+
+if (mode === 'reset') {
+  return (
+    <div className="app">
+      <div className="auth-card">
+        <h1>ApsKos Admin</h1>
+        <p className="subtitle">Buat password baru untuk akun kamu.</p>
+
+        <form className="form" onSubmit={handleUpdatePassword}>
+          <label>Password Baru</label>
+          <input
+            type="password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="Minimal 6 karakter"
+            required
+          />
+
+          <button disabled={loading}>
+            {loading ? 'Menyimpan...' : 'Simpan Password Baru'}
+          </button>
+
+          {message && <p className="message">{message}</p>}
+        </form>
+
+        <button
+          className="link-btn"
+          onClick={() => {
+            setMode('login')
+            setMessage('')
+            window.history.replaceState(null, '', '/')
+          }}
+        >
+          Kembali ke login
+        </button>
+      </div>
+    </div>
+  )
+}
+
+  if (session && kos) {
+  const pageTitle =
+    activePage === 'beranda'
+      ? 'Beranda'
+      : activePage === 'kamar'
+      ? 'Kamar & Penghuni'
+      : activePage === 'keuangan'
+      ? 'Keuangan'
+      : activePage === 'laporan'
+      ? 'Laporan'
+      : 'Pengaturan'
+
+  const filteredRooms = rooms.filter((room) => {
+  if (roomFilter === 'semua') return true
+  if (roomFilter === 'terisi') return room.room_status === 'terisi'
+  if (roomFilter === 'kosong') return room.room_status === 'kosong'
+  if (roomFilter === 'besar') return room.room_type === 'besar'
+  if (roomFilter === 'kecil') return room.room_type === 'kecil'
+  if (roomFilter === 'belum') return room.current_bill_status === 'belum'
+  if (roomFilter === 'lunas') return room.current_bill_status === 'lunas'
+  return true
+})
+
+  return (
+    <div className="layout">
+      <aside className="sidebar">
+        <h2>ApsKos Admin</h2>
+
+        <button
+          className={activePage === 'beranda' ? 'menu active' : 'menu'}
+          onClick={() => setActivePage('beranda')}
+        >
+          Beranda
+        </button>
+
+        <button
+          className={activePage === 'kamar' ? 'menu active' : 'menu'}
+          onClick={() => setActivePage('kamar')}
+        >
+          Kamar & Penghuni
+        </button>
+
+        <button
+          className={activePage === 'keuangan' ? 'menu active' : 'menu'}
+          onClick={() => setActivePage('keuangan')}
+        >
+          Keuangan
+        </button>
+
+        <button
+          className={activePage === 'laporan' ? 'menu active' : 'menu'}
+          onClick={() => setActivePage('laporan')}
+        >
+          Laporan
+        </button>
+
+        <div className="bottom-menu">
+          <button
+            className={activePage === 'pengaturan' ? 'menu active' : 'menu'}
+            onClick={() => setActivePage('pengaturan')}
+          >
+            Pengaturan
+          </button>
+
+          <button className="logout" onClick={handleLogout}>
+            Keluar
+          </button>
+        </div>
+      </aside>
+
+      <main className="content">
+        <div className="topbar">
+          <div>
+            <h1>{pageTitle}</h1>
+            <p>{kos.name} • {session.user.email}</p>
+          </div>
+        </div>
+
+        {activePage === 'beranda' && (
+          <>
+            <section className="stats">
+              <div className="stat-card">
+                <p>Total Kamar</p>
+                <h2>{totalRooms}</h2>
+                <span>2 besar, 4 kecil</span>
+              </div>
+
+              <div className="stat-card">
+                <p>Kamar Terisi</p>
+                <h2>{occupiedRooms}</h2>
+                <span>{emptyRooms} kamar kosong</span>
+              </div>
+
+              <div className="stat-card">
+                <p>Kamar Kosong</p>
+                <h2>{emptyRooms}</h2>
+                <span>Siap diisi penghuni</span>
+              </div>
+
+              <div className="stat-card">
+                <p>Belum Bayar</p>
+                <h2>{unpaidRooms}</h2>
+                <span>Tagihan aktif</span>
+              </div>
+            </section>
+
+            <section className="panel">
+              <div className="panel-header">
+                <h2>Ringkasan Kamar</h2>
+                <button onClick={() => setActivePage('kamar')}>
+                  Lihat Kamar
+                </button>
+              </div>
+
+              <div className="room-grid">
+                {rooms.map((room) => (
+                  <div className="room-card" key={room.room_id}>
+                    <div className="room-top">
+                      <h3>{room.room_code}</h3>
+                      <span className={room.room_status === 'terisi' ? 'badge green' : 'badge red'}>
+                        {room.room_status}
+                      </span>
+                    </div>
+
+                    <p className="room-type">
+                      Kamar {room.room_type} • Rp {Number(room.monthly_price).toLocaleString('id-ID')}
+                    </p>
+
+                    {room.room_status === 'terisi' ? (
+                      <>
+                        <p><b>Penghuni:</b> {room.tenant_name}</p>
+                        <p><b>Status bayar:</b> {room.current_bill_status || '-'}</p>
+                      </>
+                    ) : (
+                      <p className="empty-text">Belum ada penghuni</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          </>
+        )}
+
+        {activePage === 'kamar' && (
+          <section className="panel">
+            <div className="panel-header">
+  <h2>Daftar Kamar & Penghuni</h2>
+  <button onClick={handleQuickAddTenant}>Tambah Penghuni</button>
+</div>
+
+<div className="filter-bar">
+  <button
+    className={roomFilter === 'semua' ? 'filter-btn active' : 'filter-btn'}
+    onClick={() => setRoomFilter('semua')}
+  >
+    Semua
+  </button>
+
+  <button
+    className={roomFilter === 'terisi' ? 'filter-btn active' : 'filter-btn'}
+    onClick={() => setRoomFilter('terisi')}
+  >
+    Terisi
+  </button>
+
+  <button
+    className={roomFilter === 'kosong' ? 'filter-btn active' : 'filter-btn'}
+    onClick={() => setRoomFilter('kosong')}
+  >
+    Kosong
+  </button>
+
+  <button
+    className={roomFilter === 'besar' ? 'filter-btn active' : 'filter-btn'}
+    onClick={() => setRoomFilter('besar')}
+  >
+    Besar
+  </button>
+
+  <button
+    className={roomFilter === 'kecil' ? 'filter-btn active' : 'filter-btn'}
+    onClick={() => setRoomFilter('kecil')}
+  >
+    Kecil
+  </button>
+
+  <button
+    className={roomFilter === 'belum' ? 'filter-btn active' : 'filter-btn'}
+    onClick={() => setRoomFilter('belum')}
+  >
+    Belum Bayar
+  </button>
+
+  <button
+    className={roomFilter === 'lunas' ? 'filter-btn active' : 'filter-btn'}
+    onClick={() => setRoomFilter('lunas')}
+  >
+    Lunas
+  </button>
+</div>
+
+            <div className="room-grid">
+              {filteredRooms.map((room) => (
+                <div className="room-card" key={room.room_id}>
+                  <div className="room-top">
+                    <h3>{room.room_code}</h3>
+                    <span className={room.room_status === 'terisi' ? 'badge green' : 'badge red'}>
+                      {room.room_status}
+                    </span>
+                  </div>
+                  {filteredRooms.length === 0 && (
+  <p className="empty-filter-text">
+    Tidak ada kamar yang sesuai dengan filter ini.
+  </p>
+)}
+
+                  <p className="room-type">
+                    Kamar {room.room_type} • Rp {Number(room.monthly_price).toLocaleString('id-ID')}
+                  </p>
+
+                  {room.room_status === 'terisi' ? (
+                    <>
+  <p><b>Nama:</b> {room.tenant_name}</p>
+  <p><b>No HP:</b> {room.tenant_phone || '-'}</p>
+  <p><b>Status Bayar:</b> {room.current_bill_status || '-'}</p>
+
+  <div className="room-actions">
+  <button
+    className="small-action outline"
+    onClick={() => openEditRoomModal(room)}
+  >
+    Edit Kamar
+  </button>
+
+  <button
+    className="small-action secondary"
+    onClick={() => openEditTenantModal(room)}
+  >
+    Edit Penghuni
+  </button>
+
+  <button
+    className="small-action warning"
+    onClick={() => openMoveRoomModal(room)}
+  >
+    Pindah Kamar
+  </button>
+
+  {room.current_bill_status !== 'lunas' && (
+    <button
+      className="small-action"
+      onClick={() => openPaymentModal(room)}
+    >
+      Catat Bayar
+    </button>
+  )}
+
+  <button
+    className="small-action danger"
+    onClick={() => openCheckoutModal(room)}
+  >
+    Kosongkan Kamar
+  </button>
+</div>
+</>
+  ) : (
+  <>
+  <p className="empty-text">Kamar masih kosong</p>
+
+  <div className="room-actions">
+    <button
+      className="small-action outline"
+      onClick={() => openEditRoomModal(room)}
+    >
+      Edit Kamar
+    </button>
+
+    <button
+      className="small-action"
+      onClick={() => openTenantModal(room)}
+    >
+      Isi Kamar
+    </button>
+  </div>
+</>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {activePage === 'keuangan' && (
+  <>
+    <section className="panel">
+      <div className="panel-header">
+        <h2>Keuangan Bulan Ini</h2>
+
+        <div className="panel-actions">
+          <button onClick={handleGenerateBills}>
+            Buat Tagihan
+          </button>
+        </div>
+      </div>
+
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Kamar</th>
+              <th>Penghuni</th>
+              <th>Nominal</th>
+              <th>Status</th>
+              <th>Jatuh Tempo</th>
+              <th>Aksi</th>
+            </tr>
+          </thead>
+
+          <tbody>
+            {rooms
+              .filter((room) => room.room_status === 'terisi')
+              .map((room) => (
+                <tr key={room.room_id}>
+                  <td>{room.room_code}</td>
+                  <td>{room.tenant_name}</td>
+                  <td>
+                    Rp {Number(room.current_bill_amount || room.monthly_price).toLocaleString('id-ID')}
+                  </td>
+                  <td>
+                    <span className={room.current_bill_status === 'lunas' ? 'badge green' : 'badge red'}>
+                      {room.current_bill_status || 'belum'}
+                    </span>
+                  </td>
+                  <td>{room.current_bill_due_date || '-'}</td>
+                  <td>
+                    {room.current_bill_status === 'lunas' ? (
+                      <span className="paid-text">Sudah lunas</span>
+                    ) : (
+                      <button
+                        className="table-action"
+                        onClick={() => openPaymentModal(room)}
+                      >
+                        Catat Bayar
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section className="panel payment-history-panel">
+      <div className="panel-header">
+        <h2>Riwayat Pembayaran</h2>
+      </div>
+
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Tanggal</th>
+              <th>Kamar</th>
+              <th>Penghuni</th>
+              <th>Nominal</th>
+              <th>Metode</th>
+              <th>Catatan</th>
+            </tr>
+          </thead>
+
+          <tbody>
+            {paymentHistory.length === 0 ? (
+              <tr>
+                <td colSpan="6" className="empty-table">
+                  Belum ada riwayat pembayaran.
+                </td>
+              </tr>
+            ) : (
+              paymentHistory.map((payment) => (
+                <tr key={payment.id}>
+                  <td>{payment.payment_date || '-'}</td>
+                  <td>{payment.bills?.rooms?.room_code || '-'}</td>
+                  <td>{payment.bills?.tenants?.full_name || '-'}</td>
+                  <td>
+                    Rp {Number(payment.amount || 0).toLocaleString('id-ID')}
+                  </td>
+                  <td>{payment.payment_method || '-'}</td>
+                  <td>{payment.notes || '-'}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </>
+)}
+
+
+        {activePage === 'laporan' && (
+          <>
+            <section className="stats">
+              <div className="stat-card">
+                <p>Total Kamar</p>
+                <h2>{totalRooms}</h2>
+                <span>Jumlah kamar Kos Ayko</span>
+              </div>
+
+              <div className="stat-card">
+                <p>Terisi</p>
+                <h2>{occupiedRooms}</h2>
+                <span>Kamar memiliki penghuni</span>
+              </div>
+
+              <div className="stat-card">
+                <p>Kosong</p>
+                <h2>{emptyRooms}</h2>
+                <span>Kamar belum ditempati</span>
+              </div>
+
+              <div className="stat-card">
+                <p>Belum Bayar</p>
+                <h2>{unpaidRooms}</h2>
+                <span>Perlu dicatat pembayarannya</span>
+              </div>
+            </section>
+
+            <section className="panel">
+              <div className="panel-header">
+                <h2>Laporan Status Kamar</h2>
+
+            <div className="panel-actions">
+                <button onClick={exportReportCSV}>Export</button>
+                <button onClick={printReport}>Print</button>
+              </div>
+            </div>
+
+            <div className="report-header">
+              <h3>{kos.name}</h3>
+              <p>Admin: {session.user.email}</p>
+              <p>Tanggal laporan: {new Date().toLocaleDateString('id-ID')}</p>
+            </div>
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Kamar</th>
+                      <th>Tipe</th>
+                      <th>Penghuni</th>
+                      <th>Harga</th>
+                      <th>Status Kamar</th>
+                      <th>Status Bayar</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rooms.map((room) => (
+                      <tr key={room.room_id}>
+                        <td>{room.room_code}</td>
+                        <td>{room.room_type}</td>
+                        <td>{room.tenant_name || '-'}</td>
+                        <td>Rp {Number(room.monthly_price).toLocaleString('id-ID')}</td>
+                        <td>{room.room_status}</td>
+                        <td>{room.current_bill_status || '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </>
+        )}
+
+        {activePage === 'pengaturan' && (
+  <section className="panel">
+    <div className="panel-header">
+      <h2>Pengaturan Kos Ayko</h2>
+    </div>
+
+    <form className="settings-form" onSubmit={handleUpdateSettings}>
+      <div className="settings-grid">
+        <div className="setting-input-card">
+          <label>Nama Kos</label>
+          <input
+            name="name"
+            value={settingsForm.name}
+            onChange={handleSettingsChange}
+            placeholder="Nama kos"
+            required
+          />
+        </div>
+
+        <div className="setting-input-card">
+          <label>Email Admin</label>
+          <input
+            value={session.user.email}
+            disabled
+          />
+        </div>
+
+        <div className="setting-input-card">
+          <label>Alamat Kos</label>
+          <input
+            name="address"
+            value={settingsForm.address}
+            onChange={handleSettingsChange}
+            placeholder="Alamat Kos Ayko"
+          />
+        </div>
+
+        <div className="setting-input-card">
+          <label>Nomor HP Kos</label>
+          <input
+            name="phone"
+            value={settingsForm.phone}
+            onChange={handleSettingsChange}
+            placeholder="08xxxxxxxxxx"
+          />
+        </div>
+
+        <div className="setting-input-card">
+          <label>Harga Default Kamar Besar</label>
+          <input
+            name="largeRoomPrice"
+            type="number"
+            value={settingsForm.largeRoomPrice}
+            onChange={handleSettingsChange}
+            placeholder="1000000"
+          />
+        </div>
+
+        <div className="setting-input-card">
+          <label>Harga Default Kamar Kecil</label>
+          <input
+            name="smallRoomPrice"
+            type="number"
+            value={settingsForm.smallRoomPrice}
+            onChange={handleSettingsChange}
+            placeholder="950000"
+          />
+        </div>
+      </div>
+
+      <div className="settings-note">
+        <b>Catatan:</b> Harga default dipakai sebagai acuan data kos. Kalau ingin mengubah harga kamar tertentu, gunakan tombol <b>Edit Kamar</b> pada menu Kamar & Penghuni.
+      </div>
+
+      <button className="settings-save-btn" disabled={loading}>
+        {loading ? 'Menyimpan...' : 'Simpan Pengaturan'}
+      </button>
+
+      {message && <p className="message">{message}</p>}
+    </form>
+  </section>
+)}
+        {showTenantModal && selectedRoom && (
+  <div className="modal-overlay">
+    <div className="modal-card">
+      <div className="modal-header">
+        <div>
+          <h2>Tambah Penghuni</h2>
+          <p>
+            Kamar dipilih: {selectedRoom.room_code} • Kamar {selectedRoom.room_type}
+          </p>
+        </div>
+
+        <button className="close-btn" onClick={closeTenantModal}>
+          ×
+        </button>
+      </div>
+
+      <form className="form" onSubmit={handleAddTenant}>
+        <label>Nama Penghuni</label>
+        <input
+          name="fullName"
+          value={tenantForm.fullName}
+          onChange={handleTenantChange}
+          placeholder="Masukkan nama penghuni"
+          required
+        />
+
+        <label>Nomor HP</label>
+        <input
+          name="phone"
+          value={tenantForm.phone}
+          onChange={handleTenantChange}
+          placeholder="08xxxxxxxxxx"
+        />
+
+        <label>Alamat / Catatan</label>
+        <input
+          name="address"
+          value={tenantForm.address}
+          onChange={handleTenantChange}
+          placeholder="Alamat atau catatan singkat"
+        />
+
+        <label>Tanggal Masuk</label>
+        <input
+          name="startDate"
+          type="date"
+          value={tenantForm.startDate}
+          onChange={handleTenantChange}
+          required
+        />
+
+        <label>Status Pembayaran Awal</label>
+        <select
+          name="paymentStatus"
+          value={tenantForm.paymentStatus}
+          onChange={handleTenantChange}
+        >
+          <option value="belum">Belum Bayar</option>
+          <option value="lunas">Lunas</option>
+        </select>
+
+        <div className="modal-actions">
+          <button type="button" className="cancel-btn" onClick={closeTenantModal}>
+            Batal
+          </button>
+
+          <button disabled={loading}>
+            {loading ? 'Menyimpan...' : 'Simpan Penghuni'}
+          </button>
+        </div>
+
+        {message && <p className="message">{message}</p>}
+      </form>
+    </div>
+  </div>
+)}
+
+{showPaymentModal && selectedPaymentRoom && (
+  <div className="modal-overlay">
+    <div className="modal-card">
+      <div className="modal-header">
+        <div>
+          <h2>Catat Pembayaran</h2>
+          <p>
+            {selectedPaymentRoom.room_code} • {selectedPaymentRoom.tenant_name}
+          </p>
+        </div>
+
+        <button className="close-btn" onClick={closePaymentModal}>
+          ×
+        </button>
+      </div>
+
+      <form className="form" onSubmit={handleRecordPayment}>
+        <label>Tanggal Bayar</label>
+        <input
+          name="paymentDate"
+          type="date"
+          value={paymentForm.paymentDate}
+          onChange={handlePaymentChange}
+          required
+        />
+
+        <label>Nominal Bayar</label>
+        <input
+          name="amount"
+          type="number"
+          value={paymentForm.amount}
+          onChange={handlePaymentChange}
+          required
+        />
+
+        <label>Metode Pembayaran</label>
+        <select
+          name="paymentMethod"
+          value={paymentForm.paymentMethod}
+          onChange={handlePaymentChange}
+        >
+          <option value="Tunai">Tunai</option>
+          <option value="Transfer">Transfer</option>
+          <option value="QRIS">QRIS</option>
+        </select>
+
+        <label>Catatan</label>
+        <input
+          name="notes"
+          value={paymentForm.notes}
+          onChange={handlePaymentChange}
+          placeholder="Opsional"
+        />
+
+        <div className="modal-actions">
+          <button type="button" className="cancel-btn" onClick={closePaymentModal}>
+            Batal
+          </button>
+
+          <button disabled={loading}>
+            {loading ? 'Menyimpan...' : 'Simpan Pembayaran'}
+          </button>
+        </div>
+
+        {message && <p className="message">{message}</p>}
+      </form>
+    </div>
+  </div>
+)}
+
+{showCheckoutModal && selectedCheckoutRoom && (
+  <div className="modal-overlay">
+    <div className="modal-card">
+      <div className="modal-header">
+        <div>
+          <h2>Kosongkan Kamar</h2>
+          <p>
+            {selectedCheckoutRoom.room_code} • {selectedCheckoutRoom.tenant_name}
+          </p>
+        </div>
+
+        <button className="close-btn" onClick={closeCheckoutModal}>
+          ×
+        </button>
+      </div>
+
+      <form className="form" onSubmit={handleCheckoutTenant}>
+        <p className="warning-text">
+          Data penghuni tidak akan dihapus, tetapi status hunian akan diakhiri.
+          Setelah disimpan, kamar akan berubah menjadi kosong.
+        </p>
+
+        <label>Tanggal Keluar</label>
+        <input
+          name="endDate"
+          type="date"
+          value={checkoutForm.endDate}
+          onChange={handleCheckoutChange}
+          required
+        />
+
+        <div className="modal-actions">
+          <button type="button" className="cancel-btn" onClick={closeCheckoutModal}>
+            Batal
+          </button>
+
+          <button className="danger-btn" disabled={loading}>
+            {loading ? 'Memproses...' : 'Kosongkan Kamar'}
+          </button>
+        </div>
+
+        {message && <p className="message">{message}</p>}
+      </form>
+    </div>
+  </div>
+)}
+
+{showEditTenantModal && selectedEditTenantRoom && (
+  <div className="modal-overlay">
+    <div className="modal-card">
+      <div className="modal-header">
+        <div>
+          <h2>Edit Penghuni</h2>
+          <p>
+            {selectedEditTenantRoom.room_code} • {selectedEditTenantRoom.tenant_name}
+          </p>
+        </div>
+
+        <button className="close-btn" onClick={closeEditTenantModal}>
+          ×
+        </button>
+      </div>
+
+      <form className="form" onSubmit={handleUpdateTenant}>
+        <label>Nama Penghuni</label>
+        <input
+          name="fullName"
+          value={editTenantForm.fullName}
+          onChange={handleEditTenantChange}
+          placeholder="Nama penghuni"
+          required
+        />
+
+        <label>Nomor HP</label>
+        <input
+          name="phone"
+          value={editTenantForm.phone}
+          onChange={handleEditTenantChange}
+          placeholder="08xxxxxxxxxx"
+        />
+
+        <label>Alamat</label>
+        <input
+          name="address"
+          value={editTenantForm.address}
+          onChange={handleEditTenantChange}
+          placeholder="Alamat penghuni"
+        />
+
+        <label>Tanggal Masuk</label>
+        <input
+          name="startDate"
+          type="date"
+          value={editTenantForm.startDate}
+          onChange={handleEditTenantChange}
+          required
+        />
+
+        <label>Catatan</label>
+        <input
+          name="notes"
+          value={editTenantForm.notes}
+          onChange={handleEditTenantChange}
+          placeholder="Opsional"
+        />
+
+        <div className="modal-actions">
+          <button type="button" className="cancel-btn" onClick={closeEditTenantModal}>
+            Batal
+          </button>
+
+          <button disabled={loading}>
+            {loading ? 'Menyimpan...' : 'Simpan Perubahan'}
+          </button>
+        </div>
+
+        {message && <p className="message">{message}</p>}
+      </form>
+    </div>
+  </div>
+)}
+
+{showEditRoomModal && selectedEditRoom && (
+  <div className="modal-overlay">
+    <div className="modal-card">
+      <div className="modal-header">
+        <div>
+          <h2>Edit Kamar</h2>
+          <p>
+            Kamar dipilih: {selectedEditRoom.room_code} • Kamar {selectedEditRoom.room_type}
+          </p>
+        </div>
+
+        <button className="close-btn" onClick={closeEditRoomModal}>
+          ×
+        </button>
+      </div>
+
+      <form className="form" onSubmit={handleUpdateRoom}>
+        <label>Nomor Kamar</label>
+        <input
+          name="roomCode"
+          value={editRoomForm.roomCode}
+          onChange={handleEditRoomChange}
+          placeholder="Contoh: K01"
+          required
+        />
+
+        <label>Tipe Kamar</label>
+        <select
+          name="roomType"
+          value={editRoomForm.roomType}
+          onChange={handleEditRoomChange}
+          required
+        >
+          <option value="besar">Kamar Besar</option>
+          <option value="kecil">Kamar Kecil</option>
+        </select>
+
+        <label>Harga Sewa Bulanan</label>
+        <input
+          name="monthlyPrice"
+          type="number"
+          value={editRoomForm.monthlyPrice}
+          onChange={handleEditRoomChange}
+          placeholder="Contoh: 750000"
+          required
+        />
+
+        <label>Fasilitas</label>
+        <input
+          name="facilities"
+          value={editRoomForm.facilities}
+          onChange={handleEditRoomChange}
+          placeholder="Contoh: Kasur, lemari, WiFi"
+        />
+
+        <label>Catatan Kamar</label>
+        <input
+          name="notes"
+          value={editRoomForm.notes}
+          onChange={handleEditRoomChange}
+          placeholder="Opsional"
+        />
+
+        <div className="modal-actions">
+          <button type="button" className="cancel-btn" onClick={closeEditRoomModal}>
+            Batal
+          </button>
+
+          <button disabled={loading}>
+            {loading ? 'Menyimpan...' : 'Simpan Kamar'}
+          </button>
+        </div>
+
+        {message && <p className="message">{message}</p>}
+      </form>
+    </div>
+  </div>
+)}
+
+{showMoveRoomModal && selectedMoveRoom && (
+  <div className="modal-overlay">
+    <div className="modal-card">
+      <div className="modal-header">
+        <div>
+          <h2>Pindah Kamar</h2>
+          <p>
+            {selectedMoveRoom.tenant_name} dari kamar {selectedMoveRoom.room_code}
+          </p>
+        </div>
+
+        <button className="close-btn" onClick={closeMoveRoomModal}>
+          ×
+        </button>
+      </div>
+
+      <form className="form" onSubmit={handleMoveRoom}>
+        <p className="warning-text">
+          Penghuni akan dipindahkan ke kamar kosong yang dipilih. Data penghuni tetap sama,
+          hanya kamar aktifnya yang berubah.
+        </p>
+
+        <label>Kamar Tujuan</label>
+        <select
+          name="targetRoomId"
+          value={moveRoomForm.targetRoomId}
+          onChange={handleMoveRoomChange}
+          required
+        >
+          {rooms
+            .filter((room) => room.room_status === 'kosong')
+            .map((room) => (
+              <option key={room.room_id} value={room.room_id}>
+                {room.room_code} - Kamar {room.room_type} - Rp {Number(room.monthly_price).toLocaleString('id-ID')}
+              </option>
+            ))}
+        </select>
+
+        <div className="modal-actions">
+          <button type="button" className="cancel-btn" onClick={closeMoveRoomModal}>
+            Batal
+          </button>
+
+          <button disabled={loading}>
+            {loading ? 'Memindahkan...' : 'Simpan Pindah Kamar'}
+          </button>
+        </div>
+
+        {message && <p className="message">{message}</p>}
+      </form>
+    </div>
+  </div>
+)}
+      </main>
+    </div>
+  )
+}
+
+  if (session && !kos) {
+  return (
+    <div className="app">
+      <div className="auth-card">
+        <h1>ApsKos Admin</h1>
+        <p className="subtitle">Menyiapkan dashboard Kos Ayko...</p>
+        {message && <p className="message">{message}</p>}
+      </div>
+    </div>
+  )
+}
+
+  return (
+  <div className="auth-layout">
+    <div className="auth-left">
+      <div className="brand-dot">A</div>
+
+      <h1>ApsKos Admin</h1>
+
+      <h2>Kelola administrasi Kos Ayko dengan lebih rapi.</h2>
+
+      <p>
+        Sistem pengelolaan khusus Kos Ayko untuk membantu pemilik kos mencatat
+        kamar, penghuni, pembayaran, dan laporan secara sederhana.
+      </p>
+
+      <div className="building-illustration">
+        <div className="building building-small"></div>
+        <div className="building building-big"></div>
+      </div>
+    </div>
+
+    <div className="auth-right">
+      <div className="auth-card">
+        <h1>ApsKos Admin</h1>
+
+        <p className="subtitle">
+          {mode === 'login'
+            ? 'Masuk untuk mengelola kos.'
+            : mode === 'register'
+            ? 'Daftar sebagai admin Kos Ayko.'
+            : 'Masukkan email untuk reset password.'}
+        </p>
+
+        <form
+          className="form"
+          onSubmit={
+            mode === 'login'
+              ? handleLogin
+              : mode === 'register'
+              ? handleRegister
+              : handleForgotPassword
+          }
+        >
+          {mode === 'register' && (
+            <>
+              <label>Nama Pemilik</label>
+              <input
+                name="fullName"
+                value={form.fullName}
+                onChange={handleChange}
+                placeholder="Masukkan nama"
+              />
+
+              <label>Nomor HP</label>
+              <input
+                name="phone"
+                value={form.phone}
+                onChange={handleChange}
+                placeholder="08xxxxxxxxxx"
+              />
+            </>
+          )}
+
+          <label>Email</label>
+          <input
+            name="email"
+            type="email"
+            value={form.email}
+            onChange={handleChange}
+            placeholder="admin@email.com"
+            required
+          />
+
+          {mode !== 'forgot' && (
+            <>
+              <label>Password</label>
+              <input
+                name="password"
+                type="password"
+                value={form.password}
+                onChange={handleChange}
+                placeholder="Minimal 6 karakter"
+                required
+              />
+            </>
+          )}
+
+          <button disabled={loading}>
+            {loading
+              ? 'Memproses...'
+              : mode === 'login'
+              ? 'Masuk'
+              : mode === 'register'
+              ? 'Daftar'
+              : 'Kirim Link Reset Password'}
+          </button>
+
+          {message && <p className="message">{message}</p>}
+        </form>
+
+        <div className="auth-links">
+          {mode === 'login' && (
+            <button
+              className="link-btn"
+              onClick={() => {
+                setMessage('')
+                setMode('forgot')
+              }}
+            >
+              Lupa password?
+            </button>
+          )}
+
+          <button
+            className="link-btn"
+            onClick={() => {
+              setMessage('')
+              setMode(mode === 'login' ? 'register' : 'login')
+            }}
+          >
+            {mode === 'login'
+              ? 'Belum punya akun? Daftar'
+              : 'Sudah punya akun? Masuk'}
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+)
+}
+
+export default App
