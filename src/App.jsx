@@ -64,6 +64,8 @@ const [roomForm, setRoomForm] = useState({
   facilities: '',
   notes: '',
 })
+const [showDeleteRoomModal, setShowDeleteRoomModal] = useState(false)
+const [selectedDeleteRoom, setSelectedDeleteRoom] = useState(null)
 const [showMoveRoomModal, setShowMoveRoomModal] = useState(false)
 const [selectedMoveRoom, setSelectedMoveRoom] = useState(null)
 const [moveRoomForm, setMoveRoomForm] = useState({
@@ -217,7 +219,38 @@ const [settingsForm, setSettingsForm] = useState({
   if (roomError) {
     setMessage(roomError.message)
   } else {
-    setRooms(roomData || [])
+    const historyRoomIds = new Set()
+
+    const { data: occupancyHistory } = await supabase
+      .from('occupancies')
+      .select('room_id')
+
+    const { data: billHistory } = await supabase
+      .from('bills')
+      .select('room_id')
+
+    const { data: paymentHistoryRooms } = await supabase
+      .from('payments')
+      .select('room_id')
+
+    ;(occupancyHistory || []).forEach((item) => {
+      if (item.room_id) historyRoomIds.add(item.room_id)
+    })
+
+    ;(billHistory || []).forEach((item) => {
+      if (item.room_id) historyRoomIds.add(item.room_id)
+    })
+
+    ;(paymentHistoryRooms || []).forEach((item) => {
+      if (item.room_id) historyRoomIds.add(item.room_id)
+    })
+
+    const enrichedRooms = (roomData || []).map((room) => ({
+      ...room,
+      has_history: historyRoomIds.has(room.room_id),
+    }))
+
+    setRooms(enrichedRooms)
   }
 
   await loadPaymentHistory()
@@ -570,6 +603,44 @@ async function handleAddRoom(e) {
   setLoading(false)
 }
 
+function openDeleteRoomModal(room) {
+  setSelectedDeleteRoom(room)
+  setMessage('')
+  setShowDeleteRoomModal(true)
+}
+
+function closeDeleteRoomModal() {
+  setShowDeleteRoomModal(false)
+  setSelectedDeleteRoom(null)
+  setMessage('')
+}
+
+async function handleDeleteRoom() {
+  setLoading(true)
+  setMessage('')
+
+  if (!selectedDeleteRoom?.room_id) {
+    setMessage('Data kamar tidak ditemukan.')
+    setLoading(false)
+    return
+  }
+
+  const { error } = await supabase.rpc('delete_room_if_safe', {
+    p_room_id: selectedDeleteRoom.room_id,
+  })
+
+  if (error) {
+    setMessage(error.message)
+  } else {
+    setMessage(`Kamar ${selectedDeleteRoom.room_code} berhasil dihapus.`)
+    setShowDeleteRoomModal(false)
+    setSelectedDeleteRoom(null)
+    await loadKosData()
+  }
+
+  setLoading(false)
+}
+
 function openPaymentModal(room) {
   if (!room.current_bill_id) {
     setMessage('Tagihan bulan ini belum tersedia untuk kamar ini.')
@@ -615,7 +686,12 @@ async function handleRecordPayment(e) {
     return
   }
 
-  const rentMonths = getRentMonths(paymentForm)
+  // Lama sewa hanya dipakai saat status tagihan sudah lunas,
+  // yaitu ketika owner sedang memperpanjang masa sewa.
+  // Kalau status masih belum bayar, pembayaran hanya melunasi tagihan berjalan
+  // dan jatuh tempo/sewa sampai tetap mengikuti data saat Isi Kamar.
+  const isRenewalPayment = selectedPaymentRoom.current_bill_status === 'lunas'
+  const rentMonths = isRenewalPayment ? getRentMonths(paymentForm) : 1
 
   const { error } = await supabase.rpc('record_payment', {
     p_bill_id: selectedPaymentRoom.current_bill_id,
@@ -1391,16 +1467,35 @@ if (mode === 'reset') {
                                 </button>
                               </>
                             ) : (
-                              <button
-                                type="button"
-                                className="room-menu-item"
-                                onClick={() => {
-                                  closeRoomMenu()
-                                  openEditRoomModal(room)
-                                }}
-                              >
-                                Edit Kamar
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  className="room-menu-item"
+                                  onClick={() => {
+                                    closeRoomMenu()
+                                    openEditRoomModal(room)
+                                  }}
+                                >
+                                  Edit Kamar
+                                </button>
+
+                                {!room.has_history && (
+                                  <>
+                                    <div className="room-menu-divider"></div>
+
+                                    <button
+                                      type="button"
+                                      className="room-menu-item danger"
+                                      onClick={() => {
+                                        closeRoomMenu()
+                                        openDeleteRoomModal(room)
+                                      }}
+                                    >
+                                      Hapus Kamar
+                                    </button>
+                                  </>
+                                )}
+                              </>
                             )}
                           </div>
                         )}
@@ -1702,6 +1797,44 @@ if (mode === 'reset') {
     </form>
   </section>
 )}
+        {showDeleteRoomModal && selectedDeleteRoom && (
+  <div className="modal-overlay">
+    <div className="modal-card">
+      <div className="modal-header">
+        <div>
+          <h2>Hapus Kamar</h2>
+          <p>
+            Kamar dipilih: {selectedDeleteRoom.room_code} • Kamar {selectedDeleteRoom.room_type}
+          </p>
+        </div>
+
+        <button className="close-btn" onClick={closeDeleteRoomModal}>
+          ×
+        </button>
+      </div>
+
+      <div className="form">
+        <p className="warning-text">
+          Kamar hanya bisa dihapus jika masih kosong dan belum pernah memiliki riwayat penghuni, tagihan, atau pembayaran.
+          Jika kamar sudah pernah dipakai, sistem akan menolak penghapusan agar riwayat tetap aman.
+        </p>
+
+        <div className="modal-actions">
+          <button type="button" className="cancel-btn" onClick={closeDeleteRoomModal}>
+            Batal
+          </button>
+
+          <button type="button" className="danger-btn" disabled={loading} onClick={handleDeleteRoom}>
+            {loading ? 'Menghapus...' : 'Hapus Kamar'}
+          </button>
+        </div>
+
+        {message && <p className="message">{message}</p>}
+      </div>
+    </div>
+  </div>
+)}
+
         {showAddRoomModal && (
   <div className="modal-overlay">
     <div className="modal-card">
@@ -1901,6 +2034,12 @@ if (mode === 'reset') {
       </div>
 
       <form className="form" onSubmit={handleRecordPayment}>
+        <p className="modal-helper">
+          {selectedPaymentRoom.current_bill_status === 'lunas'
+            ? 'Pilih lama sewa untuk memperpanjang masa sewa dari tanggal sewa sampai saat ini.'
+            : 'Pembayaran ini hanya melunasi tagihan berjalan. Masa sewa tetap sesuai saat kamar diisi.'}
+        </p>
+
         <label>Tanggal Bayar</label>
         <input
           name="paymentDate"
@@ -1930,30 +2069,34 @@ if (mode === 'reset') {
           <option value="QRIS">QRIS</option>
         </select>
 
-        <label>Lama Sewa</label>
-        <select
-          name="rentDuration"
-          value={paymentForm.rentDuration}
-          onChange={handlePaymentChange}
-        >
-          <option value="1">1 bulan</option>
-          <option value="6">6 bulan</option>
-          <option value="12">12 bulan</option>
-          <option value="custom">Lainnya</option>
-        </select>
-
-        {paymentForm.rentDuration === 'custom' && (
+        {selectedPaymentRoom.current_bill_status === 'lunas' && (
           <>
-            <label>Jumlah Bulan</label>
-            <input
-              name="customRentDuration"
-              type="number"
-              min="1"
-              value={paymentForm.customRentDuration}
+            <label>Lama Sewa</label>
+            <select
+              name="rentDuration"
+              value={paymentForm.rentDuration}
               onChange={handlePaymentChange}
-              placeholder="Contoh: 3"
-              required
-            />
+            >
+              <option value="1">1 bulan</option>
+              <option value="6">6 bulan</option>
+              <option value="12">12 bulan</option>
+              <option value="custom">Lainnya</option>
+            </select>
+
+            {paymentForm.rentDuration === 'custom' && (
+              <>
+                <label>Jumlah Bulan</label>
+                <input
+                  name="customRentDuration"
+                  type="number"
+                  min="1"
+                  value={paymentForm.customRentDuration}
+                  onChange={handlePaymentChange}
+                  placeholder="Contoh: 3"
+                  required
+                />
+              </>
+            )}
           </>
         )}
 

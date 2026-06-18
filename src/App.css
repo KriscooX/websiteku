@@ -1032,3 +1032,15 @@ select:focus {
   background: #eedbe6;
   margin: 6px 4px;
 }
+
+
+.modal-helper {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #fff4fa;
+  border: 1px solid #f0d4e4;
+  color: #6f4a5f;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
