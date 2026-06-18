@@ -17,8 +17,10 @@ const [selectedRoom, setSelectedRoom] = useState(null)
 const [tenantForm, setTenantForm] = useState({
   fullName: '',
   phone: '',
-  address: '',
+  note: '',
   startDate: new Date().toISOString().split('T')[0],
+  rentDuration: '1',
+  customRentDuration: '',
   paymentStatus: 'belum',
 })
 const [showPaymentModal, setShowPaymentModal] = useState(false)
@@ -27,6 +29,8 @@ const [paymentForm, setPaymentForm] = useState({
   paymentDate: new Date().toISOString().split('T')[0],
   amount: '',
   paymentMethod: 'Tunai',
+  rentDuration: '1',
+  customRentDuration: '',
   notes: '',
 })
 const [showCheckoutModal, setShowCheckoutModal] = useState(false)
@@ -48,6 +52,14 @@ const [selectedEditRoom, setSelectedEditRoom] = useState(null)
 const [editRoomForm, setEditRoomForm] = useState({
   roomCode: '',
   roomType: 'kecil',
+  monthlyPrice: '',
+  facilities: '',
+  notes: '',
+})
+const [showAddRoomModal, setShowAddRoomModal] = useState(false)
+const [roomForm, setRoomForm] = useState({
+  roomType: 'kecil',
+  roomCode: '',
   monthlyPrice: '',
   facilities: '',
   notes: '',
@@ -77,6 +89,7 @@ const [settingsForm, setSettingsForm] = useState({
     smallPrice: 950000,
   })
   const [roomFilter, setRoomFilter] = useState('semua')
+  const [openRoomMenuId, setOpenRoomMenuId] = useState(null)
 
   useEffect(() => {
   const hash = window.location.hash
@@ -118,6 +131,25 @@ const [settingsForm, setSettingsForm] = useState({
     listener.subscription.unsubscribe()
   }
 }, [])
+
+  function formatDate(value) {
+    if (!value) return '-'
+
+    return new Date(`${value}T00:00:00`).toLocaleDateString('id-ID', {
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric',
+    })
+  }
+
+  function getRentMonths(formData) {
+    const months =
+      formData.rentDuration === 'custom'
+        ? Number(formData.customRentDuration)
+        : Number(formData.rentDuration)
+
+    return Number.isFinite(months) && months > 0 ? months : 1
+  }
 
   function handleChange(e) {
     const { name, value } = e.target
@@ -352,8 +384,10 @@ async function handleUpdatePassword(e) {
   setTenantForm({
     fullName: '',
     phone: '',
-    address: '',
+    note: '',
     startDate: new Date().toISOString().split('T')[0],
+    rentDuration: '1',
+    customRentDuration: '',
     paymentStatus: 'belum',
   })
   setMessage('')
@@ -385,12 +419,15 @@ async function handleAddTenant(e) {
     return
   }
 
+  const rentMonths = getRentMonths(tenantForm)
+
   const { error } = await supabase.rpc('add_tenant_to_room', {
     p_room_id: selectedRoom.room_id,
     p_full_name: tenantForm.fullName,
     p_phone: tenantForm.phone,
-    p_address: tenantForm.address,
+    p_address: tenantForm.note || null,
     p_start_date: tenantForm.startDate,
+    p_rent_months: rentMonths,
     p_initial_bill_status: tenantForm.paymentStatus,
     p_payment_method: 'Tunai',
     p_notes: null,
@@ -408,15 +445,129 @@ async function handleAddTenant(e) {
   setLoading(false)
 }
 
-function handleQuickAddTenant() {
-  const emptyRoom = rooms.find((room) => room.room_status === 'kosong')
+function getDefaultRoomPrice(roomType) {
+  if (roomType === 'besar') {
+    return settingsForm.largeRoomPrice || kos?.large_room_price || 1000000
+  }
 
-  if (!emptyRoom) {
-    setMessage('Tidak ada kamar kosong yang bisa diisi.')
+  return settingsForm.smallRoomPrice || kos?.small_room_price || 950000
+}
+
+function getNextRoomCode(roomType) {
+  const prefix = roomType === 'besar' ? 'B' : 'K'
+
+  const numbers = rooms
+    .filter((room) => room.room_type === roomType)
+    .map((room) => String(room.room_code || '').toUpperCase())
+    .filter((code) => code.startsWith(prefix))
+    .map((code) => Number(code.replace(prefix, '')))
+    .filter((number) => Number.isFinite(number))
+
+  const nextNumber = numbers.length > 0 ? Math.max(...numbers) + 1 : 1
+
+  return `${prefix}${String(nextNumber).padStart(2, '0')}`
+}
+
+function openAddRoomModal() {
+  const defaultType = 'kecil'
+
+  setRoomForm({
+    roomType: defaultType,
+    roomCode: getNextRoomCode(defaultType),
+    monthlyPrice: getDefaultRoomPrice(defaultType),
+    facilities: '',
+    notes: '',
+  })
+  setMessage('')
+  setShowAddRoomModal(true)
+}
+
+function closeAddRoomModal() {
+  setShowAddRoomModal(false)
+  setMessage('')
+}
+
+function toggleRoomMenu(roomId) {
+  setOpenRoomMenuId((currentId) => (currentId === roomId ? null : roomId))
+}
+
+function closeRoomMenu() {
+  setOpenRoomMenuId(null)
+}
+
+function handleRoomFormChange(e) {
+  const { name, value } = e.target
+
+  if (name === 'roomType') {
+    setRoomForm((prev) => ({
+      ...prev,
+      roomType: value,
+      roomCode: getNextRoomCode(value),
+      monthlyPrice: getDefaultRoomPrice(value),
+    }))
     return
   }
 
-  openTenantModal(emptyRoom)
+  setRoomForm((prev) => ({
+    ...prev,
+    [name]: value,
+  }))
+}
+
+async function handleAddRoom(e) {
+  e.preventDefault()
+  setLoading(true)
+  setMessage('')
+
+  if (!kos?.id) {
+    setMessage('Data kos belum tersedia.')
+    setLoading(false)
+    return
+  }
+
+  const roomCode = roomForm.roomCode.trim().toUpperCase()
+  const monthlyPrice = Number(roomForm.monthlyPrice)
+
+  if (!roomCode) {
+    setMessage('Nomor kamar wajib diisi.')
+    setLoading(false)
+    return
+  }
+
+  if (!monthlyPrice || monthlyPrice <= 0) {
+    setMessage('Harga sewa kamar harus lebih dari 0.')
+    setLoading(false)
+    return
+  }
+
+  const isDuplicate = rooms.some(
+    (room) => String(room.room_code || '').toUpperCase() === roomCode
+  )
+
+  if (isDuplicate) {
+    setMessage('Nomor kamar sudah ada. Gunakan nomor kamar lain.')
+    setLoading(false)
+    return
+  }
+
+  const { error } = await supabase.from('rooms').insert({
+    kos_id: kos.id,
+    room_code: roomCode,
+    room_type: roomForm.roomType,
+    monthly_price: monthlyPrice,
+    facilities: roomForm.facilities || null,
+    notes: roomForm.notes || null,
+  })
+
+  if (error) {
+    setMessage(error.message)
+  } else {
+    setMessage(`Kamar ${roomCode} berhasil ditambahkan.`)
+    setShowAddRoomModal(false)
+    await loadKosData()
+  }
+
+  setLoading(false)
 }
 
 function openPaymentModal(room) {
@@ -430,6 +581,8 @@ function openPaymentModal(room) {
     paymentDate: new Date().toISOString().split('T')[0],
     amount: room.current_bill_amount || room.monthly_price || '',
     paymentMethod: 'Tunai',
+    rentDuration: '1',
+    customRentDuration: '',
     notes: '',
   })
   setMessage('')
@@ -462,18 +615,21 @@ async function handleRecordPayment(e) {
     return
   }
 
+  const rentMonths = getRentMonths(paymentForm)
+
   const { error } = await supabase.rpc('record_payment', {
     p_bill_id: selectedPaymentRoom.current_bill_id,
     p_payment_date: paymentForm.paymentDate,
     p_amount: Number(paymentForm.amount),
     p_payment_method: paymentForm.paymentMethod,
     p_notes: paymentForm.notes || null,
+    p_rent_months: rentMonths,
   })
 
   if (error) {
     setMessage(error.message)
   } else {
-    setMessage('Pembayaran berhasil dicatat.')
+    setMessage(selectedPaymentRoom.current_bill_status === 'lunas' ? 'Sewa berhasil diperpanjang.' : 'Pembayaran berhasil dicatat.')
     setShowPaymentModal(false)
     setSelectedPaymentRoom(null)
     await loadKosData()
@@ -530,7 +686,7 @@ async function handleCheckoutTenant(e) {
   if (error) {
     setMessage(error.message)
   } else {
-    setMessage('Kamar berhasil dikosongkan.')
+    setMessage('Penghuni berhasil dikeluarkan dan kamar menjadi kosong.')
     setShowCheckoutModal(false)
     setSelectedCheckoutRoom(null)
     await loadKosData()
@@ -1109,7 +1265,7 @@ if (mode === 'reset') {
           <section className="panel">
             <div className="panel-header">
   <h2>Daftar Kamar & Penghuni</h2>
-  <button onClick={handleQuickAddTenant}>Tambah Penghuni</button>
+  <button onClick={openAddRoomModal}>Tambah Kamar</button>
 </div>
 
 <div className="filter-bar">
@@ -1168,9 +1324,88 @@ if (mode === 'reset') {
                 <div className="room-card" key={room.room_id}>
                   <div className="room-top">
                     <h3>{room.room_code}</h3>
-                    <span className={room.room_status === 'terisi' ? 'badge green' : 'badge red'}>
-                      {room.room_status}
-                    </span>
+
+                    <div className="room-top-actions">
+                      <span className={room.room_status === 'terisi' ? 'badge green' : 'badge red'}>
+                        {room.room_status}
+                      </span>
+
+                      <div className="room-menu-wrapper">
+                        <button
+                          type="button"
+                          className="room-menu-trigger"
+                          onClick={() => toggleRoomMenu(room.room_id)}
+                          aria-label={`Menu aksi kamar ${room.room_code}`}
+                        >
+                          ⋮
+                        </button>
+
+                        {openRoomMenuId === room.room_id && (
+                          <div className="room-menu-dropdown">
+                            {room.room_status === 'terisi' ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="room-menu-item"
+                                  onClick={() => {
+                                    closeRoomMenu()
+                                    openEditTenantModal(room)
+                                  }}
+                                >
+                                  Edit Penghuni
+                                </button>
+
+                                <button
+                                  type="button"
+                                  className="room-menu-item"
+                                  onClick={() => {
+                                    closeRoomMenu()
+                                    openMoveRoomModal(room)
+                                  }}
+                                >
+                                  Pindah Kamar
+                                </button>
+
+                                <button
+                                  type="button"
+                                  className="room-menu-item"
+                                  onClick={() => {
+                                    closeRoomMenu()
+                                    openEditRoomModal(room)
+                                  }}
+                                >
+                                  Edit Kamar
+                                </button>
+
+                                <div className="room-menu-divider"></div>
+
+                                <button
+                                  type="button"
+                                  className="room-menu-item danger"
+                                  onClick={() => {
+                                    closeRoomMenu()
+                                    openCheckoutModal(room)
+                                  }}
+                                >
+                                  Penghuni Keluar
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="room-menu-item"
+                                onClick={() => {
+                                  closeRoomMenu()
+                                  openEditRoomModal(room)
+                                }}
+                              >
+                                Edit Kamar
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
                   {filteredRooms.length === 0 && (
   <p className="empty-filter-text">
@@ -1187,58 +1422,16 @@ if (mode === 'reset') {
   <p><b>Nama:</b> {room.tenant_name}</p>
   <p><b>No HP:</b> {room.tenant_phone || '-'}</p>
   <p><b>Status Bayar:</b> {room.current_bill_status || '-'}</p>
-
-  <div className="room-actions">
-  <button
-    className="small-action outline"
-    onClick={() => openEditRoomModal(room)}
-  >
-    Edit Kamar
-  </button>
-
-  <button
-    className="small-action secondary"
-    onClick={() => openEditTenantModal(room)}
-  >
-    Edit Penghuni
-  </button>
-
-  <button
-    className="small-action warning"
-    onClick={() => openMoveRoomModal(room)}
-  >
-    Pindah Kamar
-  </button>
-
-  {room.current_bill_status !== 'lunas' && (
-    <button
-      className="small-action"
-      onClick={() => openPaymentModal(room)}
-    >
-      Catat Bayar
-    </button>
-  )}
-
-  <button
-    className="small-action danger"
-    onClick={() => openCheckoutModal(room)}
-  >
-    Kosongkan Kamar
-  </button>
-</div>
+  <p>
+    <b>{room.current_bill_status === 'lunas' ? 'Sewa Sampai' : 'Jatuh Tempo'}:</b>{' '}
+    {formatDate(room.current_bill_due_date)}
+  </p>
 </>
   ) : (
   <>
   <p className="empty-text">Kamar masih kosong</p>
 
   <div className="room-actions">
-    <button
-      className="small-action outline"
-      onClick={() => openEditRoomModal(room)}
-    >
-      Edit Kamar
-    </button>
-
     <button
       className="small-action"
       onClick={() => openTenantModal(room)}
@@ -1260,11 +1453,6 @@ if (mode === 'reset') {
       <div className="panel-header">
         <h2>Keuangan Bulan Ini</h2>
 
-        <div className="panel-actions">
-          <button onClick={handleGenerateBills}>
-            Buat Tagihan
-          </button>
-        </div>
       </div>
 
       <div className="table-wrap">
@@ -1275,7 +1463,7 @@ if (mode === 'reset') {
               <th>Penghuni</th>
               <th>Nominal</th>
               <th>Status</th>
-              <th>Jatuh Tempo</th>
+              <th>Jatuh Tempo / Sewa Sampai</th>
               <th>Aksi</th>
             </tr>
           </thead>
@@ -1295,18 +1483,14 @@ if (mode === 'reset') {
                       {room.current_bill_status || 'belum'}
                     </span>
                   </td>
-                  <td>{room.current_bill_due_date || '-'}</td>
+                  <td>{formatDate(room.current_bill_due_date)}</td>
                   <td>
-                    {room.current_bill_status === 'lunas' ? (
-                      <span className="paid-text">Sudah lunas</span>
-                    ) : (
-                      <button
-                        className="table-action"
-                        onClick={() => openPaymentModal(room)}
-                      >
-                        Catat Bayar
-                      </button>
-                    )}
+                    <button
+                      className="table-action"
+                      onClick={() => openPaymentModal(room)}
+                    >
+                      {room.current_bill_status === 'lunas' ? 'Perpanjang Sewa' : 'Catat Bayar'}
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -1350,7 +1534,7 @@ if (mode === 'reset') {
                     Rp {Number(payment.amount || 0).toLocaleString('id-ID')}
                   </td>
                   <td>{payment.payment_method || '-'}</td>
-                  <td>{payment.notes || '-'}</td>
+                  <td>{payment.notes === 'Pembayaran awal saat penghuni masuk.' ? '-' : payment.notes || '-'}</td>
                 </tr>
               ))
             )}
@@ -1484,7 +1668,7 @@ if (mode === 'reset') {
         </div>
 
         <div className="setting-input-card">
-          <label>Harga Default Kamar Besar</label>
+          <label>Tarif Umum Kamar Besar</label>
           <input
             name="largeRoomPrice"
             type="number"
@@ -1495,7 +1679,7 @@ if (mode === 'reset') {
         </div>
 
         <div className="setting-input-card">
-          <label>Harga Default Kamar Kecil</label>
+          <label>Tarif Umum Kamar Kecil</label>
           <input
             name="smallRoomPrice"
             type="number"
@@ -1507,7 +1691,7 @@ if (mode === 'reset') {
       </div>
 
       <div className="settings-note">
-        <b>Catatan:</b> Harga default dipakai sebagai acuan data kos. Kalau ingin mengubah harga kamar tertentu, gunakan tombol <b>Edit Kamar</b> pada menu Kamar & Penghuni.
+        <b>Catatan:</b> Tarif umum dipakai untuk mengisi otomatis harga saat tambah kamar baru. Harga kamar yang sudah ada tidak berubah, kecuali diubah melalui tombol <b>Edit Kamar</b>.
       </div>
 
       <button className="settings-save-btn" disabled={loading}>
@@ -1518,12 +1702,90 @@ if (mode === 'reset') {
     </form>
   </section>
 )}
+        {showAddRoomModal && (
+  <div className="modal-overlay">
+    <div className="modal-card">
+      <div className="modal-header">
+        <div>
+          <h2>Tambah Kamar</h2>
+          <p>Pilih tipe kamar, lalu sistem akan membuat nomor kamar berikutnya.</p>
+        </div>
+
+        <button className="close-btn" onClick={closeAddRoomModal}>
+          ×
+        </button>
+      </div>
+
+      <form className="form" onSubmit={handleAddRoom}>
+        <label>Tipe Kamar</label>
+        <select
+          name="roomType"
+          value={roomForm.roomType}
+          onChange={handleRoomFormChange}
+          required
+        >
+          <option value="besar">Kamar Besar</option>
+          <option value="kecil">Kamar Kecil</option>
+        </select>
+
+        <label>Nomor Kamar</label>
+        <input
+          name="roomCode"
+          value={roomForm.roomCode}
+          onChange={handleRoomFormChange}
+          placeholder="Contoh: B03 atau K05"
+          required
+        />
+        <p className="field-help">Nomor kamar dibuat otomatis, tetapi tetap bisa diubah jika diperlukan.</p>
+
+        <label>Harga Sewa Bulanan</label>
+        <input
+          name="monthlyPrice"
+          type="number"
+          value={roomForm.monthlyPrice}
+          onChange={handleRoomFormChange}
+          placeholder="Contoh: 950000"
+          required
+        />
+
+        <label>Fasilitas</label>
+        <input
+          name="facilities"
+          value={roomForm.facilities}
+          onChange={handleRoomFormChange}
+          placeholder="Opsional, contoh: Kasur, lemari, WiFi"
+        />
+
+        <label>Catatan Kamar</label>
+        <input
+          name="notes"
+          value={roomForm.notes}
+          onChange={handleRoomFormChange}
+          placeholder="Opsional"
+        />
+
+        <div className="modal-actions">
+          <button type="button" className="cancel-btn" onClick={closeAddRoomModal}>
+            Batal
+          </button>
+
+          <button disabled={loading}>
+            {loading ? 'Menyimpan...' : 'Simpan Kamar'}
+          </button>
+        </div>
+
+        {message && <p className="message">{message}</p>}
+      </form>
+    </div>
+  </div>
+)}
+
         {showTenantModal && selectedRoom && (
   <div className="modal-overlay">
     <div className="modal-card">
       <div className="modal-header">
         <div>
-          <h2>Tambah Penghuni</h2>
+          <h2>Isi Kamar</h2>
           <p>
             Kamar dipilih: {selectedRoom.room_code} • Kamar {selectedRoom.room_type}
           </p>
@@ -1552,12 +1814,12 @@ if (mode === 'reset') {
           placeholder="08xxxxxxxxxx"
         />
 
-        <label>Alamat / Catatan</label>
+        <label>Catatan Penghuni</label>
         <input
-          name="address"
-          value={tenantForm.address}
+          name="note"
+          value={tenantForm.note}
           onChange={handleTenantChange}
-          placeholder="Alamat atau catatan singkat"
+          placeholder="Opsional, contoh: mahasiswa, kerja shift, asal daerah"
         />
 
         <label>Tanggal Masuk</label>
@@ -1569,7 +1831,34 @@ if (mode === 'reset') {
           required
         />
 
-        <label>Status Pembayaran Awal</label>
+        <label>Lama Sewa</label>
+        <select
+          name="rentDuration"
+          value={tenantForm.rentDuration}
+          onChange={handleTenantChange}
+        >
+          <option value="1">1 bulan</option>
+          <option value="6">6 bulan</option>
+          <option value="12">12 bulan</option>
+          <option value="custom">Lainnya</option>
+        </select>
+
+        {tenantForm.rentDuration === 'custom' && (
+          <>
+            <label>Jumlah Bulan</label>
+            <input
+              name="customRentDuration"
+              type="number"
+              min="1"
+              value={tenantForm.customRentDuration}
+              onChange={handleTenantChange}
+              placeholder="Contoh: 3"
+              required
+            />
+          </>
+        )}
+
+        <label>Status Pembayaran</label>
         <select
           name="paymentStatus"
           value={tenantForm.paymentStatus}
@@ -1600,7 +1889,7 @@ if (mode === 'reset') {
     <div className="modal-card">
       <div className="modal-header">
         <div>
-          <h2>Catat Pembayaran</h2>
+          <h2>{selectedPaymentRoom.current_bill_status === 'lunas' ? 'Perpanjang Sewa' : 'Catat Pembayaran'}</h2>
           <p>
             {selectedPaymentRoom.room_code} • {selectedPaymentRoom.tenant_name}
           </p>
@@ -1641,7 +1930,34 @@ if (mode === 'reset') {
           <option value="QRIS">QRIS</option>
         </select>
 
-        <label>Catatan</label>
+        <label>Lama Sewa</label>
+        <select
+          name="rentDuration"
+          value={paymentForm.rentDuration}
+          onChange={handlePaymentChange}
+        >
+          <option value="1">1 bulan</option>
+          <option value="6">6 bulan</option>
+          <option value="12">12 bulan</option>
+          <option value="custom">Lainnya</option>
+        </select>
+
+        {paymentForm.rentDuration === 'custom' && (
+          <>
+            <label>Jumlah Bulan</label>
+            <input
+              name="customRentDuration"
+              type="number"
+              min="1"
+              value={paymentForm.customRentDuration}
+              onChange={handlePaymentChange}
+              placeholder="Contoh: 3"
+              required
+            />
+          </>
+        )}
+
+        <label>Catatan Pembayaran</label>
         <input
           name="notes"
           value={paymentForm.notes}
@@ -1655,7 +1971,7 @@ if (mode === 'reset') {
           </button>
 
           <button disabled={loading}>
-            {loading ? 'Menyimpan...' : 'Simpan Pembayaran'}
+            {loading ? 'Menyimpan...' : selectedPaymentRoom.current_bill_status === 'lunas' ? 'Simpan Perpanjangan' : 'Simpan Pembayaran'}
           </button>
         </div>
 
@@ -1670,7 +1986,7 @@ if (mode === 'reset') {
     <div className="modal-card">
       <div className="modal-header">
         <div>
-          <h2>Kosongkan Kamar</h2>
+          <h2>Penghuni Keluar</h2>
           <p>
             {selectedCheckoutRoom.room_code} • {selectedCheckoutRoom.tenant_name}
           </p>
@@ -1702,7 +2018,7 @@ if (mode === 'reset') {
           </button>
 
           <button className="danger-btn" disabled={loading}>
-            {loading ? 'Memproses...' : 'Kosongkan Kamar'}
+            {loading ? 'Memproses...' : 'Simpan Penghuni Keluar'}
           </button>
         </div>
 

@@ -950,3 +950,85 @@ select:focus {
   font-weight: 700;
   padding: 22px;
 }
+.field-help {
+  margin: -4px 0 4px;
+  color: #8c7b88;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.room-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.room-menu-wrapper {
+  position: relative;
+}
+
+.room-menu-trigger {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  background: #fdf0f6;
+  color: #a94778;
+  border: 1px solid #eedbe6;
+  font-size: 20px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  margin: 0;
+}
+
+.room-menu-trigger:hover {
+  background: #f8e3ef;
+}
+
+.room-menu-dropdown {
+  position: absolute;
+  top: 42px;
+  right: 0;
+  width: 210px;
+  background: #ffffff;
+  border: 1px solid #eedbe6;
+  border-radius: 14px;
+  box-shadow: 0 16px 36px rgba(91, 58, 83, 0.18);
+  padding: 8px;
+  z-index: 50;
+}
+
+.room-menu-item {
+  width: 100%;
+  min-height: 38px;
+  border-radius: 10px;
+  background: transparent;
+  color: #302331;
+  text-align: left;
+  padding: 0 12px;
+  font-size: 14px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.room-menu-item:hover {
+  background: #fdf0f6;
+  color: #a94778;
+}
+
+.room-menu-item.danger {
+  color: #d66a7a;
+}
+
+.room-menu-item.danger:hover {
+  background: #fce8ec;
+  color: #c84f62;
+}
+
+.room-menu-divider {
+  height: 1px;
+  background: #eedbe6;
+  margin: 6px 4px;
+}
