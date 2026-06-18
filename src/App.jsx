@@ -91,6 +91,7 @@ const [settingsForm, setSettingsForm] = useState({
     smallPrice: 950000,
   })
   const [roomFilter, setRoomFilter] = useState('semua')
+  const [showAdvancedRoomFilter, setShowAdvancedRoomFilter] = useState(false)
   const [openRoomMenuId, setOpenRoomMenuId] = useState(null)
 
   useEffect(() => {
@@ -1087,6 +1088,8 @@ function exportReportCSV() {
   const rows = [
     ['Laporan Pengelolaan Kos'],
     ['Nama Kos', kos?.name || 'Kos Ayko'],
+    ['Alamat Kos', kos?.address || '-'],
+    ['No WhatsApp Pengelola', kos?.phone || '-'],
     ['Email Admin', session?.user?.email || '-'],
     ['Tanggal Export', today],
     [],
@@ -1347,52 +1350,78 @@ if (mode === 'reset') {
 <div className="filter-bar">
   <button
     className={roomFilter === 'semua' ? 'filter-btn active' : 'filter-btn'}
-    onClick={() => setRoomFilter('semua')}
+    onClick={() => {
+      setRoomFilter('semua')
+      setShowAdvancedRoomFilter(false)
+    }}
   >
     Semua
   </button>
 
   <button
-    className={roomFilter === 'terisi' ? 'filter-btn active' : 'filter-btn'}
-    onClick={() => setRoomFilter('terisi')}
-  >
-    Terisi
-  </button>
-
-  <button
     className={roomFilter === 'kosong' ? 'filter-btn active' : 'filter-btn'}
-    onClick={() => setRoomFilter('kosong')}
+    onClick={() => {
+      setRoomFilter('kosong')
+      setShowAdvancedRoomFilter(false)
+    }}
   >
     Kosong
   </button>
 
   <button
-    className={roomFilter === 'besar' ? 'filter-btn active' : 'filter-btn'}
-    onClick={() => setRoomFilter('besar')}
+    className={roomFilter === 'terisi' ? 'filter-btn active' : 'filter-btn'}
+    onClick={() => {
+      setRoomFilter('terisi')
+      setShowAdvancedRoomFilter(false)
+    }}
   >
-    Besar
+    Terisi
   </button>
 
-  <button
-    className={roomFilter === 'kecil' ? 'filter-btn active' : 'filter-btn'}
-    onClick={() => setRoomFilter('kecil')}
-  >
-    Kecil
-  </button>
+  <div className="advanced-filter">
+    <button
+      type="button"
+      className={['besar', 'kecil', 'belum', 'lunas'].includes(roomFilter) ? 'filter-btn active' : 'filter-btn'}
+      onClick={() => setShowAdvancedRoomFilter((prev) => !prev)}
+    >
+      Filter Lainnya
+    </button>
 
-  <button
-    className={roomFilter === 'belum' ? 'filter-btn active' : 'filter-btn'}
-    onClick={() => setRoomFilter('belum')}
-  >
-    Belum Bayar
-  </button>
+    {showAdvancedRoomFilter && (
+      <div className="advanced-filter-menu">
+        <p className="advanced-filter-title">Tipe Kamar</p>
+        <button type="button" onClick={() => { setRoomFilter('besar'); setShowAdvancedRoomFilter(false) }}>Kamar Besar</button>
+        <button type="button" onClick={() => { setRoomFilter('kecil'); setShowAdvancedRoomFilter(false) }}>Kamar Kecil</button>
 
-  <button
-    className={roomFilter === 'lunas' ? 'filter-btn active' : 'filter-btn'}
-    onClick={() => setRoomFilter('lunas')}
-  >
-    Lunas
-  </button>
+        <p className="advanced-filter-title">Status Bayar</p>
+        <button type="button" onClick={() => { setRoomFilter('belum'); setShowAdvancedRoomFilter(false) }}>Belum Bayar</button>
+        <button type="button" onClick={() => { setRoomFilter('lunas'); setShowAdvancedRoomFilter(false) }}>Lunas</button>
+
+        <button
+          type="button"
+          className="advanced-filter-reset"
+          onClick={() => {
+            setRoomFilter('semua')
+            setShowAdvancedRoomFilter(false)
+          }}
+        >
+          Reset Filter
+        </button>
+      </div>
+    )}
+  </div>
+
+  {['besar', 'kecil', 'belum', 'lunas'].includes(roomFilter) && (
+    <span className="active-filter-label">
+      Aktif: {roomFilter === 'besar'
+        ? 'Kamar Besar'
+        : roomFilter === 'kecil'
+        ? 'Kamar Kecil'
+        : roomFilter === 'belum'
+        ? 'Belum Bayar'
+        : 'Lunas'}
+    </span>
+  )}
 </div>
 
             <div className="room-grid">
@@ -1599,7 +1628,7 @@ if (mode === 'reset') {
         <h2>Riwayat Pembayaran</h2>
       </div>
 
-      <div className="table-wrap">
+      <div className="table-wrap payment-history-scroll">
         <table>
           <thead>
             <tr>
@@ -1681,6 +1710,8 @@ if (mode === 'reset') {
 
             <div className="report-header">
               <h3>{kos.name}</h3>
+              <p>Alamat: {kos.address || '-'}</p>
+              <p>No WhatsApp Pengelola: {kos.phone || '-'}</p>
               <p>Admin: {session.user.email}</p>
               <p>Tanggal laporan: {new Date().toLocaleDateString('id-ID')}</p>
             </div>
@@ -1753,7 +1784,7 @@ if (mode === 'reset') {
         </div>
 
         <div className="setting-input-card">
-          <label>Nomor HP Kos</label>
+          <label>No WhatsApp Pengelola</label>
           <input
             name="phone"
             value={settingsForm.phone}
