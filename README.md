@@ -2,6 +2,10 @@
 
 Aplikasi web untuk membantu pengelola kos mencatat kamar, penghuni, dan pembayaran sewa.
 
+**Demo:** https://kelolakos-ayko.netlify.app/
+
+![Tampilan beranda ApsKos Admin](screenshot.png)
+
 ## Fitur
 
 - Registrasi, login, dan reset password
