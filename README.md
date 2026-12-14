@@ -1,16 +1,50 @@
-# React + Vite
+# ApsKos Admin
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Aplikasi web untuk membantu pengelola kos mencatat kamar, penghuni, dan pembayaran sewa.
 
-Currently, two official plugins are available:
+## Fitur
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- Registrasi, login, dan reset password
+- Dashboard ringkasan kamar terisi, kosong, dan belum bayar
+- Tambah, ubah, dan hapus kamar
+- Kelola penghuni: isi kamar, edit data, pindah kamar, dan keluar
+- Catat pembayaran, perpanjang sewa, dan lihat riwayat pembayaran
+- Ekspor laporan ke CSV dan cetak laporan
+- Pengaturan data kos
 
-## React Compiler
+## Teknologi
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- React
+- Vite
+- Supabase (autentikasi dan database)
 
-## Expanding the ESLint configuration
+## Menjalankan aplikasi
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+Syarat: Node.js 22.13 atau lebih baru, serta proyek Supabase.
+
+1. Clone repositori dan pasang dependensi:
+
+   ```bash
+   git clone https://github.com/KriscooX/websiteku.git
+   cd websiteku
+   npm install
+   ```
+
+2. Buat file `.env` di folder utama:
+
+   ```env
+   VITE_SUPABASE_URL=url_proyek_supabase
+   VITE_SUPABASE_ANON_KEY=anon_key_supabase
+   ```
+
+3. Jalankan:
+
+   ```bash
+   npm run dev
+   ```
+
+4. Buka alamat yang muncul di terminal (biasanya `http://localhost:5173`).
+
+## Database
+
+Aplikasi memakai tabel `kos`, `rooms`, `tenants`, `occupancies`, `bills`, `payments`, dan view `v_rooms_overview` di Supabase. Skema SQL belum disertakan di repositori ini, jadi perlu disiapkan sendiri sebelum aplikasi bisa dipakai.
